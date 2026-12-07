@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <title>Goose Metrics</title>
+
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Goose">
+  <meta name="theme-color" content="#faf6f0" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16130f" media="(prefers-color-scheme: dark)">
+
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <main id="home" hidden>
+    <header class="topbar">
+      <div>
+        <h1 id="title">Goose</h1>
+        <button type="button" id="sync-status" class="sync-status"></button>
+      </div>
+      <button type="button" id="open-settings" class="icon-btn" aria-label="Settings">⚙︎</button>
+    </header>
+
+    <section id="cards" class="cards" aria-label="Time since"></section>
+
+    <section aria-labelledby="log-heading">
+      <h2 id="log-heading">Log</h2>
+      <div id="quick" class="quick"></div>
+    </section>
+
+    <section aria-labelledby="feed-heading">
+      <h2 id="feed-heading">Today</h2>
+      <div id="feed"></div>
+    </section>
+
+    <section aria-labelledby="weight-heading">
+      <h2 id="weight-heading">Weight</h2>
+      <div id="weight" class="panel"></div>
+    </section>
+
+    <footer class="footer">
+      <button type="button" id="export" class="link-btn">Export CSV</button>
+    </footer>
+  </main>
+
+  <main id="setup" class="setup" hidden>
+    <h1>Goose Metrics</h1>
+    <p class="muted">One-time setup for this phone.</p>
+
+    <form id="setup-form" novalidate>
+      <fieldset>
+        <legend>This phone belongs to</legend>
+        <div id="setup-people" class="segmented"></div>
+      </fieldset>
+
+      <label for="setup-url">Web app URL</label>
+      <input id="setup-url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
+             placeholder="https://script.google.com/macros/s/…/exec">
+
+      <label for="setup-key">Secret key</label>
+      <input id="setup-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+
+      <label id="setup-upload-row" class="check" hidden>
+        <input id="setup-upload" type="checkbox" checked>
+        <span id="setup-upload-text"></span>
+      </label>
+
+      <p id="setup-error" class="error" role="alert" hidden></p>
+
+      <button type="submit" id="setup-save" class="primary">Connect to the Sheet</button>
+      <button type="button" id="setup-local" class="secondary">Try it on this phone only</button>
+      <button type="button" id="setup-cancel" class="link-btn" hidden>Cancel</button>
+    </form>
+  </main>
+
+  <dialog id="sheet" aria-labelledby="sheet-title">
+    <form id="sheet-form" method="dialog" novalidate>
+      <div class="sheet-head">
+        <h2 id="sheet-title"></h2>
+        <button type="button" id="sheet-close" class="icon-btn" aria-label="Close">✕</button>
+      </div>
+      <div id="sheet-body"></div>
+      <p id="sheet-error" class="error" role="alert" hidden></p>
+      <button type="submit" id="sheet-save" class="primary">Save</button>
+      <button type="button" id="sheet-delete" class="danger" hidden>Delete</button>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <span id="toast-text"></span>
+    <button type="button" id="toast-action"></button>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
