@@ -5,7 +5,7 @@
  * After editing this file: Deploy → Manage deployments → edit → New version.
  *
  * Every request is a POST with a JSON body: { key, action, ... }
- *   list  { days }    recent events, plus every weigh-in
+ *   list  { days }    recent events, plus every weigh-in and every accident inside
  *   save  { events }  add or update by id (deleting = saving with deleted: true)
  *   csv   {}          every event that isn't deleted, as CSV text
  */
@@ -207,7 +207,10 @@ function readEvents_(days) {
     }
     seen[id] = true;
 
-    if (type !== 'weight' && Date.parse(timestamp) < cutoff) return;
+    // Weigh-ins and accidents go back all-time, for the weight chart and the accident-free timer.
+    const accident = (type === 'pee' || type === 'poop')
+      && String(record.detail).trim().toLowerCase() === 'inside';
+    if (type !== 'weight' && !accident && Date.parse(timestamp) < cutoff) return;
     events.push({
       id: id,
       timestamp_iso: timestamp,

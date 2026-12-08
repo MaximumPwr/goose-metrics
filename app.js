@@ -294,6 +294,23 @@
       });
     };
 
+    // Counts up from the last pee or poop inside. No warning colours: a big number is good news.
+    const accidentFree = () => {
+      const label = '🏠 Accident-free';
+      const last = list.find(isAccident);
+      if (!last) return card({ label, value: 'No accidents yet 🎉', sub: ['Nothing logged inside'], wide: true });
+      return card({
+        label,
+        value: duration(now - timeOf(last)),
+        sub: [
+          h('span', { class: 'accident' }, `⚠ ${typeInfo(last.type).label} inside`),
+          clockOrDate(timeOf(last)),
+          last.who,
+        ],
+        wide: true,
+      });
+    };
+
     const meal = () => {
       const label = '🍖 Last meal';
       const last = latest(['meal']);
@@ -337,7 +354,8 @@
       });
     };
 
-    mount($('cards'), potty('pee', '💧 Last pee'), potty('poop', '💩 Last poop'), meal(), activity(), sleep());
+    mount($('cards'), potty('pee', '💧 Last pee'), potty('poop', '💩 Last poop'), accidentFree(),
+      meal(), activity(), sleep());
   }
 
   function renderQuick(list) {
