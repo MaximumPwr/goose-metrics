@@ -3,6 +3,7 @@
 // This file is public on GitHub: never put the web app URL or key in it.
 window.GOOSE_CONFIG = {
   pupName: 'Goose',
+  birthday: '2026-09-22',
   people: ['Max', 'Kara'],
 
   // Order here is the order of the log buttons. The keys are what's written to
@@ -26,9 +27,23 @@ window.GOOSE_CONFIG = {
     pee: { amber: 90, red: 150 },
     poop: { amber: 8 * 60, red: 14 * 60 },
     meal: { amber: 5 * 60, red: 7 * 60 }, // ignored once today's meals are all logged
-    activity: { amber: 3 * 60, red: 5 * 60 }, // walk, play or training
-    awake: { amber: 60, red: 90 }, // young puppies get wild when overtired
   },
+
+  // Guides that change as he grows. These are common rules of thumb, not vet
+  // advice. The first row whose untilWeeks is above his age is the one used.
+  // sleepHours: per 24h. awake: minutes before "Nap soon", then "Overtired".
+  ageGuide: [
+    { untilWeeks: 16, sleepHours: [18, 20], awake: { amber: 60, red: 90 } },
+    { untilWeeks: 26, sleepHours: [16, 18], awake: { amber: 90, red: 120 } },
+    { untilWeeks: 52, sleepHours: [14, 16], awake: { amber: 120, red: 180 } },
+    { untilWeeks: null, sleepHours: [12, 14], awake: { amber: 180, red: 240 } },
+  ],
+  exerciseMinPerMonthOfAge: 5, // length of one walk or play session
+
+  // Sleep that starts between these hours (24h clock) is overnight sleep: a pee
+  // or poop before night.end is a quick break, not the end of it.
+  night: { start: 22, end: 6 },
+  nightBreakMin: 10, // awake time counted for each of those breaks
 
   mealsPerDay: 3,
 

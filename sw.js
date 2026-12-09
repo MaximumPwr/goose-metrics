@@ -1,6 +1,6 @@
 // Caches the app's own files so it opens instantly, even with no signal.
 // Data requests (POSTs to Apps Script) are never touched.
-const CACHE = 'goose-shell-v2';
+const CACHE = 'goose-shell-v3';
 const SHELL = [
   './',
   'index.html',

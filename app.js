@@ -7,6 +7,9 @@
   const TIMEOUT_MS = 20 * 1000;
   const STALE_MS = 3 * 60 * 1000;
   const BATCH = 20; // so a long offline backlog can't outlast the request timeout
+  const MIN_MS = 60 * 1000;
+  const HOUR_MS = 60 * MIN_MS;
+  const DAY_MS = 24 * HOUR_MS;
   const POTTY = ['pee', 'poop'];
   const ACTIVITY = ['walk', 'play', 'training'];
   const COLUMNS = ['id', 'timestamp_iso', 'date', 'time', 'type', 'detail',
@@ -208,6 +211,89 @@
   const isAccident = (event) => POTTY.includes(event.type) && detailOf(event).toLowerCase() === 'inside';
   const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
+  // ---------- age ----------
+
+  function ageDays() {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    // Rounded, so a daylight saving change can't lose a day.
+    return Math.round((today - new Date(`${CONFIG.birthday}T00:00`)) / DAY_MS);
+  }
+
+  const ageWeeks = () => Math.floor(ageDays() / 7);
+  const ageMonths = () => ageDays() / (365.25 / 12);
+  const guide = () => CONFIG.ageGuide.find((row) => row.untilWeeks === null || ageWeeks() < row.untilWeeks);
+
+  // ---------- sleep ----------
+
+  function isNightHour(ms) {
+    const hour = new Date(ms).getHours();
+    const { start, end } = CONFIG.night;
+    return start > end ? hour >= start || hour < end : hour >= start && hour < end;
+  }
+
+  // The first time the clock reads night.end after ms.
+  function nightEndAfter(ms) {
+    const d = new Date(ms);
+    d.setHours(CONFIG.night.end, 0, 0, 0);
+    if (d.getTime() <= ms) d.setDate(d.getDate() + 1);
+    return d.getTime();
+  }
+
+  // Worked out from the log every time and never saved, so editing or undoing an
+  // entry moves the wake-up with it. Oldest first; end is null while he's asleep.
+  function sleepSessions(list) {
+    // At the same minute, "asleep" goes last: "pee, then crate" isn't a wake-up.
+    const ordered = list.slice().sort((a, b) =>
+      timeOf(a) - timeOf(b) || (a.type === 'sleep_start') - (b.type === 'sleep_start'));
+    const sessions = [];
+    let open = null;
+
+    for (const event of ordered) {
+      const at = timeOf(event);
+      if (event.type === 'sleep_start') {
+        if (open) continue;
+        const overnight = isNightHour(at);
+        open = {
+          start: at,
+          end: null,
+          startEvent: event,
+          endEvent: null,
+          overnight,
+          nightEnd: overnight ? nightEndAfter(at) : null,
+          nightBreaks: [], // times he went out and came back to bed
+        };
+        sessions.push(open);
+      } else if (open) {
+        if (open.overnight && POTTY.includes(event.type) && at < open.nightEnd) {
+          // Pee + poop on one trip out is a single break.
+          const previous = open.nightBreaks[open.nightBreaks.length - 1];
+          if (previous === undefined || at - previous >= CONFIG.nightBreakMin * MIN_MS) {
+            open.nightBreaks.push(at);
+          }
+        } else {
+          open.end = at;
+          open.endEvent = event;
+          open = null;
+        }
+      }
+    }
+    return sessions;
+  }
+
+  const isNapping = (sessions) => sessions.length > 0 && sessions[sessions.length - 1].end === null;
+
+  // Milliseconds asleep between two moments, not counting night breaks.
+  function sleptBetween(sessions, from, to) {
+    const overlap = (start, end) => Math.max(0, Math.min(end, to) - Math.max(start, from));
+    return sessions.reduce((total, session) => {
+      const end = session.end ?? Date.now();
+      const awake = session.nightBreaks.reduce(
+        (sum, at) => sum + overlap(at, Math.min(at + CONFIG.nightBreakMin * MIN_MS, end)), 0);
+      return total + overlap(session.start, end) - awake;
+    }, 0);
+  }
+
   // ---------- DOM helpers ----------
 
   // Text always goes in as text nodes, so nothing typed into the Sheet can run as HTML.
@@ -251,31 +337,59 @@
 
   // ---------- rendering ----------
 
-  function level(key, ms) {
-    const limit = CONFIG.thresholds[key];
+  function levelFor(limit, ms) {
     if (!limit) return '';
-    const minutes = ms / 60000;
+    const minutes = ms / MIN_MS;
     if (limit.red != null && minutes >= limit.red) return 'red';
     if (limit.amber != null && minutes >= limit.amber) return 'amber';
     return '';
   }
 
-  function card({ label, value, status = '', flag = '', sub = [], wide = false }) {
+  const level = (key, ms) => levelFor(CONFIG.thresholds[key], ms);
+
+  const joined = (parts) => parts.filter(Boolean).flatMap((part, i) => (i ? [' · ', part] : [part]));
+
+  function card({ label, value, status = '', flag = '', sub = [], wide = false, extra = [] }) {
     return h('article', { class: `card ${status} ${wide ? 'wide' : ''}` },
       h('div', { class: 'card-label' },
         h('span', null, label),
         status && h('span', { class: 'card-flag' }, flag || (status === 'red' ? 'Overdue' : 'Soon'))),
       h('div', { class: 'card-value' }, ...[value].flat()),
-      h('div', { class: 'card-sub' }, sub.filter(Boolean).flatMap((part, i) => (i ? [' · ', part] : [part]))));
+      h('div', { class: 'card-sub' }, joined(sub)),
+      extra);
   }
 
   const nothingYet = (label, wide) => card({ label, value: '—', sub: ['Nothing logged yet'], wide });
 
-  function sleepState(list) {
-    return list.find((e) => e.type === 'sleep_start' || e.type === 'wake');
+  // Sleep in the last 24h against what's usual at his age, plus the recent average.
+  function sleepBattery(list, sessions) {
+    const now = Date.now();
+    const [low, high] = guide().sleepHours;
+    const slept = sleptBetween(sessions, now - DAY_MS, now);
+
+    // Only whole days the log actually covers. Old weigh-ins don't count as logging.
+    const oldest = Math.min(...list.filter((e) => e.type !== 'weight').map(timeOf));
+    const days = Math.min(7, Math.floor((now - oldest) / DAY_MS));
+    const average = days > 0 && sleptBetween(sessions, now - days * DAY_MS, now) / days;
+
+    // No warning colour until there's a full day to judge.
+    const short = low * HOUR_MS - slept;
+    const tone = days < 1 ? '' : short <= 0 ? 'good' : short <= 2 * HOUR_MS ? 'amber' : 'red';
+
+    const fill = h('div', { class: `battery-fill ${tone}` });
+    // Set through the DOM: the page's security policy blocks style="" attributes.
+    fill.style.width = `${Math.min(100, (slept / (high * HOUR_MS)) * 100).toFixed(1)}%`;
+
+    return [
+      h('div', { class: 'battery', 'aria-hidden': 'true' }, fill),
+      h('div', { class: 'battery-text' },
+        h('strong', null, `${duration(slept)} of ${low}–${high}h`), ' in the last 24h'),
+      h('div', { class: 'card-sub' },
+        days > 0 ? `${days}-day avg ${duration(average)}` : 'Less than a day logged'),
+    ];
   }
 
-  function renderCards(list) {
+  function renderCards(list, sessions) {
     const now = Date.now();
     const latest = (types) => list.find((e) => types.includes(e.type));
 
@@ -325,31 +439,39 @@
       });
     };
 
+    // Today's total against a guide. No warning colours: more isn't better for a young puppy.
     const activity = () => {
-      const label = '🦮 Walk / play';
-      const last = latest(ACTIVITY);
-      if (!last) return nothingYet(label);
-      const since = now - timeOf(last);
+      const today = list.filter((e) => ACTIVITY.includes(e.type) && isSameDay(timeOf(e), now));
+      const minutes = today.reduce((sum, e) => sum + (Number(e.duration_min) || 0), 0);
+      const each = Math.floor(ageMonths() * CONFIG.exerciseMinPerMonthOfAge);
       return card({
-        label,
-        value: bigAgo(since),
-        status: level('activity', since),
-        sub: [typeInfo(last.type).label, last.duration_min && `${last.duration_min} min`, last.who],
+        label: '🦮 Walk / play',
+        value: [`${minutes} min`, h('small', null, ' today')],
+        sub: [
+          `${today.length} ${today.length === 1 ? 'session' : 'sessions'}`,
+          `guide ~${each} min each at ${ageWeeks()} wks`,
+        ],
       });
     };
 
     const sleep = () => {
-      const last = sleepState(list);
+      const last = sessions[sessions.length - 1];
       if (!last) return nothingYet('😴 Sleep', true);
-      const since = now - timeOf(last);
-      const napping = last.type === 'sleep_start';
-      const status = napping ? '' : level('awake', since);
+      const napping = last.end === null;
+      const changed = napping ? last.start : last.end;
+      const since = now - changed;
+      const status = napping ? '' : levelFor(guide().awake, since);
       return card({
         label: napping ? '😴 Sleep' : '☀️ Sleep',
         value: `${napping ? 'Napping' : 'Awake'} ${duration(since)}`,
         status,
         flag: status === 'red' ? 'Overtired' : 'Nap soon',
-        sub: [`since ${clockOrDate(timeOf(last))}`, napping && capitalize(detailOf(last)), last.who],
+        sub: [
+          `since ${clockOrDate(changed)}`,
+          napping && capitalize(detailOf(last.startEvent)),
+          (napping ? last.startEvent : last.endEvent).who,
+        ],
+        extra: sleepBattery(list, sessions),
         wide: true,
       });
     };
@@ -358,8 +480,47 @@
       meal(), activity(), sleep());
   }
 
-  function renderQuick(list) {
-    const napping = sleepState(list)?.type === 'sleep_start';
+  // The morning after: night potty breaks are easy to forget to write down.
+  function renderNudge(sessions) {
+    const now = Date.now();
+    const night = sessions.filter((s) => s.overnight).pop();
+    const holdHours = ageMonths() + 1; // roughly how long a puppy can hold it
+    const missing = night && night.end !== null
+      && isSameDay(night.end, now) && new Date(now).getHours() < 12
+      && night.end - night.start > holdHours * HOUR_MS
+      && !night.nightBreaks.length
+      && store.get('noNightBreaks', null) !== night.startEvent.id;
+    if (!missing) return mount($('nudge'));
+
+    const id = night.startEvent.id;
+    const middle = Math.max(night.start + MIN_MS,
+      Math.min((night.start + night.end) / 2, night.nightEnd - 30 * MIN_MS));
+    const where = detailOf(night.startEvent) === 'crate' ? 'in the crate' : 'asleep';
+
+    mount($('nudge'), h('div', { class: 'nudge' },
+      h('strong', null, 'No night potty breaks logged'),
+      h('p', null, `${duration(night.end - night.start)} ${where}, he can usually hold ~${Math.round(holdHours * 2) / 2}h`),
+      // mount() only swaps nodes when the HTML differs, so what the taps use is in data- attributes too.
+      h('div', { class: 'nudge-actions' },
+        h('button', {
+          type: 'button',
+          class: 'primary',
+          'data-time': inputTime(middle),
+          onclick: () => openNew('pee', middle),
+        }, 'Add night pee'),
+        h('button', {
+          type: 'button',
+          class: 'secondary',
+          'data-id': id,
+          onclick: () => {
+            store.set('noNightBreaks', id);
+            render();
+          },
+        }, 'None last night'))));
+  }
+
+  function renderQuick(sessions) {
+    const napping = isNapping(sessions);
     const button = (kind, emoji, label, extra) => h('button', {
       type: 'button',
       class: extra,
@@ -379,22 +540,24 @@
     mount($('quick'), button('potty', '💧💩', 'Potty: pee + poop outside', 'combo'), buttons);
   }
 
-  function eventSummary(event) {
+  function eventSummary(event, session) {
     const parts = [typeInfo(event.type).label];
     if (isAccident(event)) parts.push(h('span', { class: 'accident' }, '⚠ Inside'));
-    else if (event.detail) parts.push(detailOf(event));
+    else if (event.detail) parts.push(event.type === 'sleep_start' ? capitalize(detailOf(event)) : detailOf(event));
     if (event.duration_min) parts.push(`${event.duration_min} min`);
     if (event.weight_lb) parts.push(`${event.weight_lb} lb`);
-    return parts.flatMap((part, i) => (i ? [' · ', part] : [part]));
+    if (session) parts.push(session.end === null ? 'ongoing' : duration(session.end - session.start));
+    return joined(parts);
   }
 
-  function renderFeed(list) {
+  function renderFeed(list, sessions) {
+    const sessionById = new Map(sessions.map((s) => [s.startEvent.id, s]));
     const row = (event) => h('li', null,
       h('button', { type: 'button', class: 'feed-item', 'data-id': event.id, onclick: () => openEdit(event.id) },
         h('span', { class: 'feed-time' }, clock(timeOf(event))),
         h('span', { 'aria-hidden': 'true' }, typeInfo(event.type).emoji),
         h('span', { class: 'feed-main' },
-          eventSummary(event),
+          eventSummary(event, sessionById.get(event.id)),
           event.notes && h('span', { class: 'feed-note' }, String(event.notes))),
         h('span', { class: 'feed-who' }, event.who)));
 
@@ -484,10 +647,13 @@
   function render() {
     if ($('home').hidden) return;
     const list = visibleEvents();
+    const sessions = sleepSessions(list);
+    $('age').textContent = `· ${ageWeeks()} wks`;
     renderStatus();
-    renderCards(list);
-    renderQuick(list);
-    renderFeed(list);
+    renderNudge(sessions);
+    renderCards(list, sessions);
+    renderQuick(sessions);
+    renderFeed(list, sessions);
     renderWeight(list);
   }
 
@@ -495,10 +661,11 @@
 
   let draft = null;
 
-  function openNew(kind) {
+  // at: preset the time instead of "Now".
+  function openNew(kind, at) {
     const list = visibleEvents();
     const type = kind === 'potty' ? 'pee'
-      : kind === 'sleep' ? (sleepState(list)?.type === 'sleep_start' ? 'wake' : 'sleep_start')
+      : kind === 'sleep' ? (isNapping(sleepSessions(list)) ? 'wake' : 'sleep_start')
       : kind;
     const lastMeal = list.find((e) => e.type === 'meal');
     openSheet({
@@ -513,8 +680,8 @@
       weight: '',
       who: settings.person,
       notes: '',
-      offset: 0,
-      time: null,
+      offset: at ? null : 0,
+      time: at ? inputTime(at) : null,
     });
   }
 

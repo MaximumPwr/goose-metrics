@@ -11,6 +11,7 @@
   --red-bg: #ffe0dc;
   --red-line: #c9362a;
   --red-text: #a3261c;
+  --green-line: #3f8a4a;
   color-scheme: light dark;
 }
 
@@ -28,6 +29,7 @@
     --red-bg: #46201c;
     --red-line: #f0685b;
     --red-text: #ff9c92;
+    --green-line: #6cc077;
   }
 }
 
@@ -82,6 +84,8 @@ button:disabled { opacity: 0.5; }
 
 .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 
+.age { font-size: 16px; font-weight: 600; color: var(--muted); }
+
 .sync-status { background: none; border: 0; padding: 2px 0; font-size: 13px; color: var(--muted); }
 .sync-status.warn { color: var(--red-text); font-weight: 600; }
 
@@ -125,6 +129,35 @@ button:disabled { opacity: 0.5; }
   font-weight: 700;
   font-size: 12px;
 }
+
+/* ---------- sleep battery ---------- */
+
+.battery {
+  height: 16px;
+  margin: 10px 0 4px;
+  border-radius: 8px;
+  background: var(--line);
+  overflow: hidden;
+}
+.battery-fill { height: 100%; background: var(--muted); }
+.battery-fill.good { background: var(--green-line); }
+.battery-fill.amber { background: var(--amber-line); }
+.battery-fill.red { background: var(--red-line); }
+.battery-text { font-size: 14px; font-variant-numeric: tabular-nums; }
+
+/* ---------- reminder banner ---------- */
+
+.nudge {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 2px solid var(--amber-line);
+  border-radius: 16px;
+  background: var(--amber-bg);
+}
+.nudge p { margin: 2px 0 0; font-size: 14px; }
+.nudge-actions { display: flex; gap: 8px; margin-top: 8px; }
+.nudge-actions button { margin: 0; min-height: 46px; }
+.nudge-actions .secondary { color: var(--text); }
 
 /* ---------- quick log ---------- */
 
