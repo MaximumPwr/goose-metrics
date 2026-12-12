@@ -32,29 +32,48 @@
       <button type="button" id="open-settings" class="icon-btn" aria-label="Settings">⚙︎</button>
     </header>
 
-    <section id="nudge" aria-label="Reminders"></section>
-
-    <section id="cards" class="cards" aria-label="Time since"></section>
-
-    <section aria-labelledby="log-heading">
-      <h2 id="log-heading">Log</h2>
-      <div id="quick" class="quick"></div>
+    <section id="view-now" class="view" aria-label="Now">
+      <section id="nudge" aria-label="Reminders"></section>
+      <section id="cards" class="cards" aria-label="Time since. Tap a card to log it."></section>
+      <div id="potty-row">
+        <button type="button" id="potty-btn" class="potty-btn">
+          <span class="emoji" aria-hidden="true">💧💩</span>
+          <span>Potty: pee + poop outside</span>
+        </button>
+      </div>
     </section>
 
-    <section aria-labelledby="feed-heading">
-      <h2 id="feed-heading">Today</h2>
+    <section id="view-history" class="view" aria-labelledby="history-heading" hidden>
+      <h2 id="history-heading">History</h2>
+      <div id="history-filter"></div>
       <div id="feed"></div>
+      <footer class="footer">
+        <button type="button" id="export" class="link-btn">Export CSV</button>
+      </footer>
     </section>
 
-    <section aria-labelledby="weight-heading">
-      <h2 id="weight-heading">Weight</h2>
-      <div id="weight" class="panel"></div>
+    <section id="view-trends" class="view" aria-labelledby="trends-heading" hidden>
+      <h2 id="trends-heading">Trends</h2>
+      <section aria-labelledby="weight-heading">
+        <h3 id="weight-heading" class="block-heading">Weight</h3>
+        <div id="weight" class="panel"></div>
+      </section>
+      <div id="trends"></div>
     </section>
-
-    <footer class="footer">
-      <button type="button" id="export" class="link-btn">Export CSV</button>
-    </footer>
   </main>
+
+  <nav id="tabbar" class="tabbar" aria-label="Sections" hidden>
+    <button type="button" data-view="now" aria-current="page">
+      <span class="tab-icon" aria-hidden="true">🏠</span><span>Now</span>
+    </button>
+    <button type="button" data-view="history">
+      <span class="tab-icon" aria-hidden="true">📋</span><span>History</span>
+    </button>
+    <button type="button" id="open-add" class="tab-add" aria-label="Log something">＋</button>
+    <button type="button" data-view="trends">
+      <span class="tab-icon" aria-hidden="true">📈</span><span>Trends</span>
+    </button>
+  </nav>
 
   <main id="setup" class="setup" hidden>
     <h1>Goose Metrics</h1>
@@ -97,6 +116,14 @@
       <button type="submit" id="sheet-save" class="primary">Save</button>
       <button type="button" id="sheet-delete" class="danger" hidden>Delete</button>
     </form>
+  </dialog>
+
+  <dialog id="add-menu" aria-labelledby="add-title">
+    <div class="sheet-head">
+      <h2 id="add-title">Log</h2>
+      <button type="button" id="add-close" class="icon-btn" aria-label="Close">✕</button>
+    </div>
+    <div id="add-grid" class="quick"></div>
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden>

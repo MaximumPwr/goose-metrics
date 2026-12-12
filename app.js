@@ -349,17 +349,39 @@
 
   const joined = (parts) => parts.filter(Boolean).flatMap((part, i) => (i ? [' · ', part] : [part]));
 
-  function card({ label, value, status = '', flag = '', sub = [], wide = false, extra = [] }) {
-    return h('article', { class: `card ${status} ${wide ? 'wide' : ''}` },
-      h('div', { class: 'card-label' },
-        h('span', null, label),
-        status && h('span', { class: 'card-flag' }, flag || (status === 'red' ? 'Overdue' : 'Soon'))),
-      h('div', { class: 'card-value' }, ...[value].flat()),
-      h('div', { class: 'card-sub' }, joined(sub)),
-      extra);
+  // What a screen reader hears after a card's contents.
+  const CARD_ACTIONS = {
+    pee: 'log a pee',
+    poop: 'log a poop',
+    accident: 'log an accident',
+    meal: 'log a meal',
+    activity: 'log a walk, play or training',
+    sleep: 'log sleep',
+  };
+
+  // A status card, and the button that logs its kind of event. The click handler
+  // may only use `kind`: mount() keeps the old nodes (and handlers) when the markup
+  // is unchanged, so anything else could be stale. openNew() decides the rest at tap time.
+  // Only <span>s inside, because a button can't hold <div>s.
+  function card({ kind, label, value, status = '', flag = '', sub = [], wide = false, extra = [] }) {
+    return h('button', {
+      type: 'button',
+      class: `card ${status} ${wide ? 'wide' : ''}`,
+      'data-kind': kind,
+      onclick: () => openNew(kind),
+    },
+    h('span', { class: 'card-label' },
+      h('span', null, label),
+      h('span', { class: 'card-end' },
+        status && h('span', { class: 'card-flag' }, flag || (status === 'red' ? 'Overdue' : 'Soon')),
+        h('span', { class: 'card-add', 'aria-hidden': 'true' }, '＋'))),
+    h('span', { class: 'card-value' }, ...[value].flat()),
+    h('span', { class: 'card-sub' }, joined(sub)),
+    extra,
+    h('span', { class: 'sr-only' }, `Tap to ${CARD_ACTIONS[kind]}`));
   }
 
-  const nothingYet = (label, wide) => card({ label, value: '—', sub: ['Nothing logged yet'], wide });
+  const nothingYet = (kind, label, wide) => card({ kind, label, value: '—', sub: ['Nothing logged yet'], wide });
 
   // Sleep in the last 24h against what's usual at his age, plus the recent average.
   function sleepBattery(list, sessions) {
@@ -376,15 +398,15 @@
     const short = low * HOUR_MS - slept;
     const tone = days < 1 ? '' : short <= 0 ? 'good' : short <= 2 * HOUR_MS ? 'amber' : 'red';
 
-    const fill = h('div', { class: `battery-fill ${tone}` });
+    const fill = h('span', { class: `battery-fill ${tone}` });
     // Set through the DOM: the page's security policy blocks style="" attributes.
     fill.style.width = `${Math.min(100, (slept / (high * HOUR_MS)) * 100).toFixed(1)}%`;
 
     return [
-      h('div', { class: 'battery', 'aria-hidden': 'true' }, fill),
-      h('div', { class: 'battery-text' },
+      h('span', { class: 'battery', 'aria-hidden': 'true' }, fill),
+      h('span', { class: 'battery-text' },
         h('strong', null, `${duration(slept)} of ${low}–${high}h`), ' in the last 24h'),
-      h('div', { class: 'card-sub' },
+      h('span', { class: 'card-sub' },
         days > 0 ? `${days}-day avg ${duration(average)}` : 'Less than a day logged'),
     ];
   }
@@ -395,12 +417,13 @@
 
     const potty = (type, label) => {
       const last = latest([type]);
-      if (!last) return nothingYet(label);
+      if (!last) return nothingYet(type, label);
       const since = now - timeOf(last);
       const where = isAccident(last)
         ? h('span', { class: 'accident' }, '⚠ Inside')
         : capitalize(detailOf(last));
       return card({
+        kind: type,
         label,
         value: bigAgo(since),
         status: level(type, since),
@@ -412,8 +435,11 @@
     const accidentFree = () => {
       const label = '🏠 Accident-free';
       const last = list.find(isAccident);
-      if (!last) return card({ label, value: 'No accidents yet 🎉', sub: ['Nothing logged inside'], wide: true });
+      if (!last) {
+        return card({ kind: 'accident', label, value: 'No accidents yet 🎉', sub: ['Nothing logged inside'], wide: true });
+      }
       return card({
+        kind: 'accident',
         label,
         value: duration(now - timeOf(last)),
         sub: [
@@ -428,10 +454,11 @@
     const meal = () => {
       const label = '🍖 Last meal';
       const last = latest(['meal']);
-      if (!last) return nothingYet(label);
+      if (!last) return nothingYet('meal', label);
       const since = now - timeOf(last);
       const today = list.filter((e) => e.type === 'meal' && isSameDay(timeOf(e), now)).length;
       return card({
+        kind: 'meal',
         label,
         value: bigAgo(since),
         status: today >= CONFIG.mealsPerDay ? '' : level('meal', since),
@@ -445,6 +472,7 @@
       const minutes = today.reduce((sum, e) => sum + (Number(e.duration_min) || 0), 0);
       const each = Math.floor(ageMonths() * CONFIG.exerciseMinPerMonthOfAge);
       return card({
+        kind: 'activity',
         label: '🦮 Walk / play',
         value: [`${minutes} min`, h('small', null, ' today')],
         sub: [
@@ -456,12 +484,13 @@
 
     const sleep = () => {
       const last = sessions[sessions.length - 1];
-      if (!last) return nothingYet('😴 Sleep', true);
+      if (!last) return nothingYet('sleep', '😴 Sleep', true);
       const napping = last.end === null;
       const changed = napping ? last.start : last.end;
       const since = now - changed;
       const status = napping ? '' : levelFor(guide().awake, since);
       return card({
+        kind: 'sleep',
         label: napping ? '😴 Sleep' : '☀️ Sleep',
         value: `${napping ? 'Napping' : 'Awake'} ${duration(since)}`,
         status,
@@ -519,13 +548,20 @@
         }, 'None last night'))));
   }
 
-  function renderQuick(sessions) {
-    const napping = isNapping(sessions);
+  // ---------- ＋ menu ----------
+
+  // Built each time it opens, so Sleep / Woke up always matches how he is right now.
+  function openAddMenu() {
+    const napping = isNapping(sleepSessions(visibleEvents()));
     const button = (kind, emoji, label, extra) => h('button', {
       type: 'button',
       class: extra,
       'data-kind': kind,
-      onclick: () => openNew(kind),
+      onclick: () => {
+        // Close first: two modal dialogs must never be open at once.
+        $('add-menu').close();
+        openNew(kind);
+      },
     }, h('span', { class: 'emoji', 'aria-hidden': 'true' }, emoji), h('span', null, label));
 
     const buttons = Object.keys(CONFIG.types)
@@ -537,7 +573,12 @@
           : button('sleep', typeInfo('sleep_start').emoji, 'Sleep');
       });
 
-    mount($('quick'), button('potty', '💧💩', 'Potty: pee + poop outside', 'combo'), buttons);
+    $('add-grid').replaceChildren(
+      button('potty', '💧💩', 'Potty: pee + poop outside', 'combo'),
+      ...buttons,
+      button('accident', '⚠️', 'Accident'));
+    if (!$('add-menu').open) $('add-menu').showModal();
+    $('add-menu').scrollTop = 0;
   }
 
   function eventSummary(event, session) {
@@ -550,7 +591,77 @@
     return joined(parts);
   }
 
-  function renderFeed(list, sessions) {
+  // ---------- history ----------
+
+  const HISTORY_FILTERS = {
+    all: null,
+    potty: POTTY,
+    sleep: ['sleep_start', 'wake'],
+    food: ['meal'],
+    activity: ACTIVITY,
+  };
+  const HISTORY_CHIPS = [['all', 'All'], ['potty', 'Potty'], ['sleep', 'Sleep'], ['food', 'Food'], ['activity', 'Activity']];
+  const DAYS_PER_PAGE = 7;
+
+  let historyFilter = 'all';
+  let historyShown = DAYS_PER_PAGE; // days on screen; not to be confused with CONFIG.historyDays
+
+  const startOfDay = (ms) => {
+    const d = new Date(ms);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  };
+
+  // Calendar arithmetic, so a daylight saving change can't land on the wrong day.
+  const addDays = (ms, days) => {
+    const d = new Date(ms);
+    d.setDate(d.getDate() + days);
+    return d.getTime();
+  };
+
+  const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+  function dayHeading(dayStart, now) {
+    const today = startOfDay(now);
+    if (dayStart === today) return 'Today';
+    if (dayStart === addDays(today, -1)) return 'Yesterday';
+    return new Date(dayStart).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  }
+
+  // "6 pees · 2 poops · 1 inside · 3 meals · 14h 20m sleep · 35 min active", always for the whole day.
+  function daySummary(events, sessions, dayStart, now) {
+    const of = (type) => events.filter((e) => e.type === type).length;
+    const pees = of('pee');
+    const poops = of('poop');
+    const inside = events.filter(isAccident).length;
+    const meals = of('meal');
+    const isToday = dayStart === startOfDay(now);
+    const slept = sleptBetween(sessions, dayStart, isToday ? now : addDays(dayStart, 1));
+    const active = events.filter((e) => ACTIVITY.includes(e.type))
+      .reduce((sum, e) => sum + (Number(e.duration_min) || 0), 0);
+    return [
+      pees > 0 && count(pees, 'pee'),
+      poops > 0 && count(poops, 'poop'),
+      // "0 inside" is good news worth seeing.
+      (inside > 0 || pees + poops > 0) && `${inside} inside`,
+      meals > 0 && count(meals, 'meal'),
+      slept >= MIN_MS && `${duration(slept)} sleep${isToday ? ' so far' : ''}`,
+      active > 0 && `${active} min active`,
+    ].filter(Boolean).join(' · ');
+  }
+
+  function renderHistory(list, sessions) {
+    const now = Date.now();
+    const windowStart = addDays(startOfDay(now), -(CONFIG.historyDays - 1));
+    // The Sheet also sends every weigh-in and accident ever, so cut to our own window.
+    const inWindow = list.filter((e) => timeOf(e) >= windowStart);
+
+    mount($('history-filter'), choices(HISTORY_CHIPS, historyFilter, (value) => {
+      historyFilter = value;
+      historyShown = DAYS_PER_PAGE;
+      render();
+    }, { className: 'chips' }).el);
+
     const sessionById = new Map(sessions.map((s) => [s.startEvent.id, s]));
     const row = (event) => h('li', null,
       h('button', { type: 'button', class: 'feed-item', 'data-id': event.id, onclick: () => openEdit(event.id) },
@@ -561,20 +672,43 @@
           event.notes && h('span', { class: 'feed-note' }, String(event.notes))),
         h('span', { class: 'feed-who' }, event.who)));
 
-    const now = Date.now();
-    const yesterdayNoon = new Date(now);
-    yesterdayNoon.setHours(12, 0, 0, 0);
-    yesterdayNoon.setDate(yesterdayNoon.getDate() - 1);
+    if (!inWindow.length) {
+      return mount($('feed'), h('p', { class: 'empty panel' }, `Nothing logged in the last ${CONFIG.historyDays} days.`));
+    }
 
-    const today = list.filter((e) => isSameDay(timeOf(e), now));
-    const yesterday = list.filter((e) => isSameDay(timeOf(e), yesterdayNoon));
+    // Newest first, so days come out newest first too.
+    const days = new Map();
+    for (const event of inWindow) {
+      const key = startOfDay(timeOf(event));
+      if (!days.has(key)) days.set(key, []);
+      days.get(key).push(event);
+    }
 
+    const types = HISTORY_FILTERS[historyFilter];
+    const matching = [...days].map(([dayStart, events]) => ({
+      dayStart,
+      events,
+      shown: types ? events.filter((e) => types.includes(e.type)) : events,
+    })).filter((day) => day.shown.length);
+
+    if (!matching.length) {
+      return mount($('feed'), h('p', { class: 'empty panel' }, `Nothing like that in the last ${CONFIG.historyDays} days.`));
+    }
+
+    const page = matching.slice(0, historyShown);
     mount($('feed'),
-      today.length
-        ? h('ul', { class: 'feed-list' }, today.map(row))
-        : h('p', { class: 'empty panel' }, 'Nothing logged today.'),
-      yesterday.length > 0 && h('h3', { class: 'day-heading' }, 'Yesterday'),
-      yesterday.length > 0 && h('ul', { class: 'feed-list' }, yesterday.map(row)));
+      page.map((day) => h('section', { class: 'day' },
+        h('h3', { class: 'day-heading' }, dayHeading(day.dayStart, now)),
+        h('p', { class: 'day-summary' }, daySummary(day.events, sessions, day.dayStart, now)),
+        h('ul', { class: 'feed-list' }, day.shown.map(row)))),
+      matching.length > page.length && h('button', {
+        type: 'button',
+        class: 'link-btn more-days',
+        onclick: () => {
+          historyShown += DAYS_PER_PAGE;
+          render();
+        },
+      }, 'Show earlier days'));
   }
 
   function sparkline(points) {
@@ -644,35 +778,62 @@
     el.classList.toggle('warn', warn);
   }
 
+  // ---------- tabs ----------
+
+  const VIEWS = ['now', 'history', 'trends'];
+  let view = 'now';
+
+  function showView(name, { scroll = true } = {}) {
+    view = VIEWS.includes(name) ? name : 'now';
+    VIEWS.forEach((v) => { $(`view-${v}`).hidden = v !== view; });
+    document.querySelectorAll('#tabbar [data-view]').forEach((b) => {
+      if (b.dataset.view === view) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
+    // replaceState, not pushState: an installed app has no back button to use a stack of tabs.
+    history.replaceState(null, '', view === 'now' ? location.pathname : `#${view}`);
+    if (view === 'history') historyShown = DAYS_PER_PAGE;
+    if (scroll) window.scrollTo(0, 0);
+    render();
+  }
+
+  // Only the visible tab is drawn; the others catch up when opened.
   function render() {
     if ($('home').hidden) return;
     const list = visibleEvents();
     const sessions = sleepSessions(list);
     $('age').textContent = `· ${ageWeeks()} wks`;
     renderStatus();
-    renderNudge(sessions);
-    renderCards(list, sessions);
-    renderQuick(sessions);
-    renderFeed(list, sessions);
-    renderWeight(list);
+    if (view === 'now') {
+      renderNudge(sessions);
+      renderCards(list, sessions);
+    } else if (view === 'history') {
+      renderHistory(list, sessions);
+    } else {
+      renderWeight(list);
+    }
   }
 
   // ---------- logging sheet ----------
 
   let draft = null;
 
+  // kind: a type key, or 'potty' (pee + poop), 'sleep' (asleep or woke up, whichever is next),
+  // 'accident' (a pee or poop inside) or 'activity' (walk, play or training).
   // at: preset the time instead of "Now".
   function openNew(kind, at) {
     const list = visibleEvents();
-    const type = kind === 'potty' ? 'pee'
+    const type = kind === 'potty' || kind === 'accident' ? 'pee'
       : kind === 'sleep' ? (isNapping(sleepSessions(list)) ? 'wake' : 'sleep_start')
+      : kind === 'activity' ? (list.find((e) => ACTIVITY.includes(e.type))?.type || 'walk')
       : kind;
     const lastMeal = list.find((e) => e.type === 'meal');
     openSheet({
       kind,
       original: null,
       type,
-      detail: POTTY.includes(type) ? 'outside'
+      detail: kind === 'accident' ? 'inside'
+        : POTTY.includes(type) ? 'outside'
         : type === 'meal' ? detailOf(lastMeal || {})
         : type === 'sleep_start' ? 'crate'
         : '',
@@ -706,6 +867,7 @@
     draft = next;
     const { kind, original } = draft;
     const title = kind === 'potty' ? 'Potty: pee + poop'
+      : kind === 'accident' ? 'Log accident'
       : kind === 'sleep' ? 'Sleep'
       : typeInfo(draft.type).label;
     $('sheet-title').textContent = original ? `Edit: ${title}` : title;
@@ -729,6 +891,18 @@
       });
       return field(label, row.el, input);
     };
+
+    if (kind === 'accident') {
+      body.push(field('What', choices([['pee', 'Pee'], ['poop', 'Poop']], draft.type,
+        (v) => { draft.type = v; }).el));
+    }
+
+    if (kind === 'activity') {
+      // Rebuild the sheet on a switch: Training has a Skill field the others don't.
+      // The time, who and note live in draft, so they survive the rebuild.
+      body.push(field('What', choices(ACTIVITY.map((t) => [t, typeInfo(t).label]), draft.type,
+        (v) => openSheet({ ...draft, type: v, detail: '' })).el));
+    }
 
     if (kind === 'potty' || POTTY.includes(draft.type)) {
       body.push(field('Where', choices([['outside', 'Outside'], ['inside', 'Inside (accident)']],
@@ -802,7 +976,8 @@
     body.push(field('Note', notes));
 
     $('sheet-body').replaceChildren(...body);
-    $('sheet').showModal();
+    // Rebuilding an open sheet (the walk / play picker) must not call showModal() again: it can throw in older Safari.
+    if (!$('sheet').open) $('sheet').showModal();
     $('sheet').scrollTop = 0;
     focusTarget.focus({ preventScroll: true });
   }
@@ -848,7 +1023,9 @@
     $('sheet').close();
     saveEvents(changes);
 
-    const label = kind === 'potty' ? 'pee + poop' : typeInfo(type).label.toLowerCase();
+    const label = kind === 'potty' ? 'pee + poop'
+      : kind === 'accident' ? `${typeInfo(type).label.toLowerCase()} ${String(draft.detail).trim()}`
+      : typeInfo(type).label.toLowerCase();
     toast(original ? 'Saved' : `Logged ${label}`, 'Undo', () => saveEvents(
       original ? [original] : changes.map((e) => ({ ...e, deleted: true }))));
   }
@@ -923,6 +1100,8 @@
 
   function showSetup() {
     $('home').hidden = true;
+    $('tabbar').hidden = true;
+    $('add-menu').close();
     $('setup').hidden = false;
     setupPerson = settings?.person || null;
     $('setup-people').replaceChildren(...choices(CONFIG.people.map((p) => [p, `I'm ${p}`]), setupPerson,
@@ -940,10 +1119,12 @@
     $('setup-upload-text').textContent = `Also send the ${onPhone} ${onPhone === 1 ? 'entry' : 'entries'} already on this phone`;
   }
 
+  // Always lands on Now: a reopened app should show the status cards first.
   function showHome() {
     $('setup').hidden = true;
     $('home').hidden = false;
-    render();
+    $('tabbar').hidden = false;
+    showView('now');
   }
 
   function setupError(message) {
@@ -1037,6 +1218,14 @@
   $('sheet-close').addEventListener('click', () => $('sheet').close());
   $('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) $('sheet').close(); });
   $('export').addEventListener('click', exportCsv);
+  $('potty-btn').addEventListener('click', () => openNew('potty'));
+  $('open-add').addEventListener('click', openAddMenu);
+  $('add-close').addEventListener('click', () => $('add-menu').close());
+  $('add-menu').addEventListener('click', (e) => { if (e.target === $('add-menu')) $('add-menu').close(); });
+  $('tabbar').addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-view]');
+    if (tab) showView(tab.dataset.view);
+  });
 
   document.addEventListener('visibilitychange', refresh);
   window.addEventListener('focus', refresh);
