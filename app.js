@@ -1349,13 +1349,18 @@
   const VIEWS = ['now', 'history', 'trends'];
   let view = 'now';
 
+  // Settings is a tab too, but it opens the setup screen rather than a view.
+  function markTab(active) {
+    $('tabbar').querySelectorAll('button').forEach((b) => {
+      if (b === active) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
+  }
+
   function showView(name, { scroll = true } = {}) {
     view = VIEWS.includes(name) ? name : 'now';
     VIEWS.forEach((v) => { $(`view-${v}`).hidden = v !== view; });
-    document.querySelectorAll('#tabbar [data-view]').forEach((b) => {
-      if (b.dataset.view === view) b.setAttribute('aria-current', 'page');
-      else b.removeAttribute('aria-current');
-    });
+    markTab(document.querySelector(`#tabbar [data-view="${view}"]`));
     // replaceState, not pushState: an installed app has no back button to use a stack of tabs.
     history.replaceState(null, '', view === 'now' ? location.pathname : `#${view}`);
     if (view === 'history') historyShown = DAYS_PER_PAGE;
@@ -1666,8 +1671,11 @@
 
   function showSetup() {
     $('home').hidden = true;
-    $('tabbar').hidden = true;
+    // First run has nowhere to go back to, so the tab bar only shows once the phone is set up.
+    $('tabbar').hidden = !settings;
+    markTab($('open-settings'));
     $('add-menu').close();
+    window.scrollTo(0, 0);
     $('setup').hidden = false;
     setupPerson = settings?.person || null;
     $('setup-people').replaceChildren(...choices(CONFIG.people.map((p) => [p, `I'm ${p}`]), setupPerson,
@@ -1685,12 +1693,12 @@
     $('setup-upload-text').textContent = `Also send the ${onPhone} ${onPhone === 1 ? 'entry' : 'entries'} already on this phone`;
   }
 
-  // Always lands on Now: a reopened app should show the status cards first.
-  function showHome() {
+  // Lands on Now unless a tab was tapped: a reopened app should show the status cards first.
+  function showHome(name = 'now') {
     $('setup').hidden = true;
     $('home').hidden = false;
     $('tabbar').hidden = false;
-    showView('now');
+    showView(name);
   }
 
   function setupError(message) {
@@ -1778,7 +1786,7 @@
   });
   $('setup-form').addEventListener('submit', connect);
   $('setup-local').addEventListener('click', useLocal);
-  $('setup-cancel').addEventListener('click', showHome);
+  $('setup-cancel').addEventListener('click', () => showHome());
   $('sheet-form').addEventListener('submit', submitSheet);
   $('sheet-delete').addEventListener('click', deleteFromSheet);
   $('sheet-close').addEventListener('click', () => $('sheet').close());
@@ -1790,7 +1798,10 @@
   $('add-menu').addEventListener('click', (e) => { if (e.target === $('add-menu')) $('add-menu').close(); });
   $('tabbar').addEventListener('click', (e) => {
     const tab = e.target.closest('[data-view]');
-    if (tab) showView(tab.dataset.view);
+    if (!tab) return;
+    // From Settings, any other tab leaves without saving, the same as Cancel.
+    if ($('home').hidden) showHome(tab.dataset.view);
+    else showView(tab.dataset.view);
   });
 
   document.addEventListener('visibilitychange', refresh);
