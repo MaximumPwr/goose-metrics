@@ -349,17 +349,39 @@
 
   const joined = (parts) => parts.filter(Boolean).flatMap((part, i) => (i ? [' · ', part] : [part]));
 
-  function card({ label, value, status = '', flag = '', sub = [], wide = false, extra = [] }) {
-    return h('article', { class: `card ${status} ${wide ? 'wide' : ''}` },
-      h('div', { class: 'card-label' },
-        h('span', null, label),
-        status && h('span', { class: 'card-flag' }, flag || (status === 'red' ? 'Overdue' : 'Soon'))),
-      h('div', { class: 'card-value' }, ...[value].flat()),
-      h('div', { class: 'card-sub' }, joined(sub)),
-      extra);
+  // What a screen reader hears after a card's contents.
+  const CARD_ACTIONS = {
+    pee: 'log a pee',
+    poop: 'log a poop',
+    accident: 'log an accident',
+    meal: 'log a meal',
+    activity: 'log a walk, play or training',
+    sleep: 'log sleep',
+  };
+
+  // A status card, and the button that logs its kind of event. The click handler
+  // may only use `kind`: mount() keeps the old nodes (and handlers) when the markup
+  // is unchanged, so anything else could be stale. openNew() decides the rest at tap time.
+  // Only <span>s inside, because a button can't hold <div>s.
+  function card({ kind, label, value, status = '', flag = '', sub = [], wide = false, extra = [] }) {
+    return h('button', {
+      type: 'button',
+      class: `card ${status} ${wide ? 'wide' : ''}`,
+      'data-kind': kind,
+      onclick: () => openNew(kind),
+    },
+    h('span', { class: 'card-label' },
+      h('span', null, label),
+      h('span', { class: 'card-end' },
+        status && h('span', { class: 'card-flag' }, flag || (status === 'red' ? 'Overdue' : 'Soon')),
+        h('span', { class: 'card-add', 'aria-hidden': 'true' }, '＋'))),
+    h('span', { class: 'card-value' }, ...[value].flat()),
+    h('span', { class: 'card-sub' }, joined(sub)),
+    extra,
+    h('span', { class: 'sr-only' }, `Tap to ${CARD_ACTIONS[kind]}`));
   }
 
-  const nothingYet = (label, wide) => card({ label, value: '—', sub: ['Nothing logged yet'], wide });
+  const nothingYet = (kind, label, wide) => card({ kind, label, value: '—', sub: ['Nothing logged yet'], wide });
 
   // Sleep in the last 24h against what's usual at his age, plus the recent average.
   function sleepBattery(list, sessions) {
@@ -376,15 +398,15 @@
     const short = low * HOUR_MS - slept;
     const tone = days < 1 ? '' : short <= 0 ? 'good' : short <= 2 * HOUR_MS ? 'amber' : 'red';
 
-    const fill = h('div', { class: `battery-fill ${tone}` });
+    const fill = h('span', { class: `battery-fill ${tone}` });
     // Set through the DOM: the page's security policy blocks style="" attributes.
     fill.style.width = `${Math.min(100, (slept / (high * HOUR_MS)) * 100).toFixed(1)}%`;
 
     return [
-      h('div', { class: 'battery', 'aria-hidden': 'true' }, fill),
-      h('div', { class: 'battery-text' },
+      h('span', { class: 'battery', 'aria-hidden': 'true' }, fill),
+      h('span', { class: 'battery-text' },
         h('strong', null, `${duration(slept)} of ${low}–${high}h`), ' in the last 24h'),
-      h('div', { class: 'card-sub' },
+      h('span', { class: 'card-sub' },
         days > 0 ? `${days}-day avg ${duration(average)}` : 'Less than a day logged'),
     ];
   }
@@ -395,12 +417,13 @@
 
     const potty = (type, label) => {
       const last = latest([type]);
-      if (!last) return nothingYet(label);
+      if (!last) return nothingYet(type, label);
       const since = now - timeOf(last);
       const where = isAccident(last)
         ? h('span', { class: 'accident' }, '⚠ Inside')
         : capitalize(detailOf(last));
       return card({
+        kind: type,
         label,
         value: bigAgo(since),
         status: level(type, since),
@@ -412,8 +435,11 @@
     const accidentFree = () => {
       const label = '🏠 Accident-free';
       const last = list.find(isAccident);
-      if (!last) return card({ label, value: 'No accidents yet 🎉', sub: ['Nothing logged inside'], wide: true });
+      if (!last) {
+        return card({ kind: 'accident', label, value: 'No accidents yet 🎉', sub: ['Nothing logged inside'], wide: true });
+      }
       return card({
+        kind: 'accident',
         label,
         value: duration(now - timeOf(last)),
         sub: [
@@ -428,10 +454,11 @@
     const meal = () => {
       const label = '🍖 Last meal';
       const last = latest(['meal']);
-      if (!last) return nothingYet(label);
+      if (!last) return nothingYet('meal', label);
       const since = now - timeOf(last);
       const today = list.filter((e) => e.type === 'meal' && isSameDay(timeOf(e), now)).length;
       return card({
+        kind: 'meal',
         label,
         value: bigAgo(since),
         status: today >= CONFIG.mealsPerDay ? '' : level('meal', since),
@@ -445,6 +472,7 @@
       const minutes = today.reduce((sum, e) => sum + (Number(e.duration_min) || 0), 0);
       const each = Math.floor(ageMonths() * CONFIG.exerciseMinPerMonthOfAge);
       return card({
+        kind: 'activity',
         label: '🦮 Walk / play',
         value: [`${minutes} min`, h('small', null, ' today')],
         sub: [
@@ -456,12 +484,13 @@
 
     const sleep = () => {
       const last = sessions[sessions.length - 1];
-      if (!last) return nothingYet('😴 Sleep', true);
+      if (!last) return nothingYet('sleep', '😴 Sleep', true);
       const napping = last.end === null;
       const changed = napping ? last.start : last.end;
       const since = now - changed;
       const status = napping ? '' : levelFor(guide().awake, since);
       return card({
+        kind: 'sleep',
         label: napping ? '😴 Sleep' : '☀️ Sleep',
         value: `${napping ? 'Napping' : 'Awake'} ${duration(since)}`,
         status,
@@ -519,13 +548,20 @@
         }, 'None last night'))));
   }
 
-  function renderQuick(sessions) {
-    const napping = isNapping(sessions);
+  // ---------- ＋ menu ----------
+
+  // Built each time it opens, so Sleep / Woke up always matches how he is right now.
+  function openAddMenu() {
+    const napping = isNapping(sleepSessions(visibleEvents()));
     const button = (kind, emoji, label, extra) => h('button', {
       type: 'button',
       class: extra,
       'data-kind': kind,
-      onclick: () => openNew(kind),
+      onclick: () => {
+        // Close first: two modal dialogs must never be open at once.
+        $('add-menu').close();
+        openNew(kind);
+      },
     }, h('span', { class: 'emoji', 'aria-hidden': 'true' }, emoji), h('span', null, label));
 
     const buttons = Object.keys(CONFIG.types)
@@ -537,7 +573,12 @@
           : button('sleep', typeInfo('sleep_start').emoji, 'Sleep');
       });
 
-    mount($('quick'), button('potty', '💧💩', 'Potty: pee + poop outside', 'combo'), buttons);
+    $('add-grid').replaceChildren(
+      button('potty', '💧💩', 'Potty: pee + poop outside', 'combo'),
+      ...buttons,
+      button('accident', '⚠️', 'Accident'));
+    if (!$('add-menu').open) $('add-menu').showModal();
+    $('add-menu').scrollTop = 0;
   }
 
   function eventSummary(event, session) {
@@ -550,7 +591,77 @@
     return joined(parts);
   }
 
-  function renderFeed(list, sessions) {
+  // ---------- history ----------
+
+  const HISTORY_FILTERS = {
+    all: null,
+    potty: POTTY,
+    sleep: ['sleep_start', 'wake'],
+    food: ['meal'],
+    activity: ACTIVITY,
+  };
+  const HISTORY_CHIPS = [['all', 'All'], ['potty', 'Potty'], ['sleep', 'Sleep'], ['food', 'Food'], ['activity', 'Activity']];
+  const DAYS_PER_PAGE = 7;
+
+  let historyFilter = 'all';
+  let historyShown = DAYS_PER_PAGE; // days on screen; not to be confused with CONFIG.historyDays
+
+  const startOfDay = (ms) => {
+    const d = new Date(ms);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  };
+
+  // Calendar arithmetic, so a daylight saving change can't land on the wrong day.
+  const addDays = (ms, days) => {
+    const d = new Date(ms);
+    d.setDate(d.getDate() + days);
+    return d.getTime();
+  };
+
+  const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+  function dayHeading(dayStart, now) {
+    const today = startOfDay(now);
+    if (dayStart === today) return 'Today';
+    if (dayStart === addDays(today, -1)) return 'Yesterday';
+    return new Date(dayStart).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  }
+
+  // "6 pees · 2 poops · 1 inside · 3 meals · 14h 20m sleep · 35 min active", always for the whole day.
+  function daySummary(events, sessions, dayStart, now) {
+    const of = (type) => events.filter((e) => e.type === type).length;
+    const pees = of('pee');
+    const poops = of('poop');
+    const inside = events.filter(isAccident).length;
+    const meals = of('meal');
+    const isToday = dayStart === startOfDay(now);
+    const slept = sleptBetween(sessions, dayStart, isToday ? now : addDays(dayStart, 1));
+    const active = events.filter((e) => ACTIVITY.includes(e.type))
+      .reduce((sum, e) => sum + (Number(e.duration_min) || 0), 0);
+    return [
+      pees > 0 && count(pees, 'pee'),
+      poops > 0 && count(poops, 'poop'),
+      // "0 inside" is good news worth seeing.
+      (inside > 0 || pees + poops > 0) && `${inside} inside`,
+      meals > 0 && count(meals, 'meal'),
+      slept >= MIN_MS && `${duration(slept)} sleep${isToday ? ' so far' : ''}`,
+      active > 0 && `${active} min active`,
+    ].filter(Boolean).join(' · ');
+  }
+
+  function renderHistory(list, sessions) {
+    const now = Date.now();
+    const windowStart = addDays(startOfDay(now), -(CONFIG.historyDays - 1));
+    // The Sheet also sends every weigh-in and accident ever, so cut to our own window.
+    const inWindow = list.filter((e) => timeOf(e) >= windowStart);
+
+    mount($('history-filter'), choices(HISTORY_CHIPS, historyFilter, (value) => {
+      historyFilter = value;
+      historyShown = DAYS_PER_PAGE;
+      render();
+    }, { className: 'chips' }).el);
+
     const sessionById = new Map(sessions.map((s) => [s.startEvent.id, s]));
     const row = (event) => h('li', null,
       h('button', { type: 'button', class: 'feed-item', 'data-id': event.id, onclick: () => openEdit(event.id) },
@@ -561,24 +672,50 @@
           event.notes && h('span', { class: 'feed-note' }, String(event.notes))),
         h('span', { class: 'feed-who' }, event.who)));
 
-    const now = Date.now();
-    const yesterdayNoon = new Date(now);
-    yesterdayNoon.setHours(12, 0, 0, 0);
-    yesterdayNoon.setDate(yesterdayNoon.getDate() - 1);
+    if (!inWindow.length) {
+      return mount($('feed'), h('p', { class: 'empty panel' }, `Nothing logged in the last ${CONFIG.historyDays} days.`));
+    }
 
-    const today = list.filter((e) => isSameDay(timeOf(e), now));
-    const yesterday = list.filter((e) => isSameDay(timeOf(e), yesterdayNoon));
+    // Newest first, so days come out newest first too.
+    const days = new Map();
+    for (const event of inWindow) {
+      const key = startOfDay(timeOf(event));
+      if (!days.has(key)) days.set(key, []);
+      days.get(key).push(event);
+    }
 
+    const types = HISTORY_FILTERS[historyFilter];
+    const matching = [...days].map(([dayStart, events]) => ({
+      dayStart,
+      events,
+      shown: types ? events.filter((e) => types.includes(e.type)) : events,
+    })).filter((day) => day.shown.length);
+
+    if (!matching.length) {
+      return mount($('feed'), h('p', { class: 'empty panel' }, `Nothing like that in the last ${CONFIG.historyDays} days.`));
+    }
+
+    const page = matching.slice(0, historyShown);
     mount($('feed'),
-      today.length
-        ? h('ul', { class: 'feed-list' }, today.map(row))
-        : h('p', { class: 'empty panel' }, 'Nothing logged today.'),
-      yesterday.length > 0 && h('h3', { class: 'day-heading' }, 'Yesterday'),
-      yesterday.length > 0 && h('ul', { class: 'feed-list' }, yesterday.map(row)));
+      page.map((day) => h('section', { class: 'day' },
+        h('h3', { class: 'day-heading' }, dayHeading(day.dayStart, now)),
+        h('p', { class: 'day-summary' }, daySummary(day.events, sessions, day.dayStart, now)),
+        h('ul', { class: 'feed-list' }, day.shown.map(row)))),
+      matching.length > page.length && h('button', {
+        type: 'button',
+        class: 'link-btn more-days',
+        onclick: () => {
+          historyShown += DAYS_PER_PAGE;
+          render();
+        },
+      }, 'Show earlier days'));
   }
 
-  function sparkline(points) {
-    const NS = 'http://www.w3.org/2000/svg';
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  // points: weigh-ins, oldest first.
+  function sparkline(points, { tall = false } = {}) {
+    const NS = SVG_NS;
     const xs = points.map((p) => timeOf(p));
     const ys = points.map((p) => Number(p.weight_lb));
     const scale = (value, values, size) => {
@@ -587,7 +724,7 @@
       return range ? 2 + ((value - min) / range) * (size - 4) : size / 2;
     };
     const svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('class', 'sparkline');
+    svg.setAttribute('class', tall ? 'sparkline tall' : 'sparkline');
     svg.setAttribute('viewBox', '0 0 100 40');
     svg.setAttribute('preserveAspectRatio', 'none');
     svg.setAttribute('role', 'img');
@@ -604,7 +741,535 @@
     return svg;
   }
 
-  function renderWeight(list) {
+  // ---------- trends ----------
+  // Every number here is worked out from the log each time it's drawn and never
+  // saved, like sleepSessions(): edit or undo an entry and the trends follow.
+
+  const TREND_DAYS = 28;      // charts show four whole weeks
+  const RECENT_DAYS = 7;      // "recent" = the last 7 complete days, so a half-logged today can't drag averages down
+  const MIN_LOGGED_DAYS = 3;  // fewer than this and a block says what it needs instead of showing numbers
+  const MIN_DAY_EVENTS = 5;   // a day with this many entries (weigh-ins aside) counts as logged
+  const MIN_SAMPLES = 3;      // a median or percentage needs at least this many examples
+  const MAX_GAP_MS = 6 * HOUR_MS; // a longer gap between two events is missed logging, not a pattern
+
+  const mean = (values) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null);
+
+  // The middle value, not the average: one forgotten "woke up" makes a 9 hour nap
+  // and would drag a mean far off.
+  function median(values) {
+    if (!values.length) return null;
+    const sorted = values.slice().sort((a, b) => a - b);
+    const mid = sorted.length >> 1;
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+
+  // Clock times as minutes since noon, so 23:30 and 00:30 sit an hour apart
+  // (690 and 750) instead of 23 hours apart, and average to midnight.
+  const sinceNoon = (ms) => {
+    const d = new Date(ms);
+    return (d.getHours() * 60 + d.getMinutes() + 720) % 1440;
+  };
+
+  const clockOfNoonMinutes = (minutes) => {
+    const total = (Math.round(minutes) + 720) % 1440;
+    return clock(new Date(2000, 0, 1, Math.floor(total / 60), total % 60).getTime());
+  };
+
+  const hourLabel = (hour) => `${hour % 12 || 12}${hour < 12 ? 'a' : 'p'}`;
+  const tidy = (n) => String(Number(n.toFixed(1)));
+  const percent = (part, whole) => `${Math.round((part / whole) * 100)}%`;
+  const andList = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
+
+  // Everything a block needs, worked out once per draw.
+  function trendContext(list, sessions, now) {
+    const today = startOfDay(now);
+    // The last 28 complete days, oldest first (the last one is yesterday).
+    const days = Array.from({ length: TREND_DAYS }, (_, i) => startOfDay(addDays(today, i - TREND_DAYS)));
+    // Weigh-ins aside, oldest first. The Sheet also sends every accident ever, so cut to our own window.
+    const events = list.filter((e) => e.type !== 'weight' && timeOf(e) >= days[0] && timeOf(e) <= now).reverse();
+    const byDay = new Map();
+    for (const event of events) {
+      const key = startOfDay(timeOf(event));
+      if (!byDay.has(key)) byDay.set(key, []);
+      byDay.get(key).push(event);
+    }
+    const logged = new Set(days.filter((d) => (byDay.get(d) || []).length >= MIN_DAY_EVENTS));
+    const recent = days.slice(-RECENT_DAYS);
+    return {
+      list, sessions, now, today, days, recent, events, byDay, logged,
+      fortnight: days.slice(-14),
+      missing: Math.max(0, MIN_LOGGED_DAYS - recent.filter((d) => logged.has(d)).length),
+    };
+  }
+
+  const inDays = (ms, days) => ms >= days[0] && ms < addDays(days[days.length - 1], 1);
+  const loggedIn = (ctx, days) => days.filter((d) => ctx.logged.has(d));
+  const eventsOn = (ctx, day) => ctx.byDay.get(day) || [];
+  const dayLabel = (day) => shortDate(day);
+  const gapsBetween = (times) => times.slice(1).map((t, i) => t - times[i]);
+
+  // --- charts: a few small hand-rolled SVG helpers, no library ---
+
+  function svgEl(tag, attrs, ...children) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [name, value] of Object.entries(attrs || {})) {
+      if (value !== undefined && value !== null && value !== false) el.setAttribute(name, value);
+    }
+    el.append(...children.flat());
+    return el;
+  }
+
+  // "latest 17h, lowest 14h, highest 19h": what a screen reader hears for a chart.
+  function describeValues(values, format) {
+    const have = values.filter((v) => v !== null && v !== undefined);
+    if (!have.length) return 'no data';
+    return `latest ${format(have[have.length - 1])}, lowest ${format(Math.min(...have))}, highest ${format(Math.max(...have))}`;
+  }
+
+  // One bar per value (null = nothing logged). band: a shaded [low, high] range, e.g. the sleep guide.
+  // Labels go underneath as HTML: SVG text would stretch with the chart.
+  function bars(values, { labels = [], band = null, tone = '', label, hours = false }) {
+    const n = values.length;
+    const top = Math.max(1, band ? band[1] : 0, ...values.filter((v) => v !== null)) * 1.08;
+    const svg = svgEl('svg', {
+      class: 'chart-svg', viewBox: `0 0 ${n * 10} 100`, preserveAspectRatio: 'none', role: 'img', 'aria-label': label,
+    });
+    if (band) {
+      svg.append(svgEl('rect', {
+        class: 'band', x: 0, width: n * 10,
+        y: (100 - (band[1] / top) * 100).toFixed(2), height: (((band[1] - band[0]) / top) * 100).toFixed(2),
+      }));
+    }
+    values.forEach((value, i) => {
+      if (value === null || value <= 0) return;
+      const height = Math.min(100, (value / top) * 100);
+      svg.append(svgEl('rect', {
+        class: `bar ${tone}`, x: i * 10 + 1.5, width: 7, y: (100 - height).toFixed(2), height: height.toFixed(2),
+      }));
+    });
+    // Every bar is labelled when there are few; otherwise the first, middle and last.
+    // A 24-bar hour chart gets 12a / 6a / 12p / 6p instead.
+    const every = !hours && n <= RECENT_DAYS;
+    const shown = hours ? [0, 6, 12, 18].map(hourLabel)
+      : every ? labels
+      : [labels[0], labels[Math.floor((n - 1) / 2)], labels[n - 1]];
+    return h('div', { class: 'chart' }, svg,
+      h('div', { class: `chart-labels ${every ? 'every' : ''} ${hours ? 'quarters' : ''}`, 'aria-hidden': 'true' },
+        shown.map((text) => h('span', null, text))));
+  }
+
+  // How often something happens at each hour of the day.
+  function hourHistogram(times, { tone = '', what }) {
+    const counts = Array(24).fill(0);
+    times.forEach((ms) => { counts[new Date(ms).getHours()] += 1; });
+    const peak = counts.indexOf(Math.max(...counts));
+    const label = times.length
+      ? `${what}. Busiest hour is ${hourLabel(peak)}, with ${count(counts[peak], 'time')} out of ${times.length}.`
+      : `${what}. Nothing to show.`;
+    return bars(counts, { tone, label, hours: true });
+  }
+
+  // Sleep as intervals he was actually asleep for, without the night potty breaks.
+  function sleepIntervals(session, now) {
+    const end = session.end ?? now;
+    const out = [];
+    let from = session.start;
+    for (const at of session.nightBreaks) {
+      if (at > from) out.push([from, Math.min(at, end)]);
+      from = Math.max(from, Math.min(at + CONFIG.nightBreakMin * MIN_MS, end));
+    }
+    if (end > from) out.push([from, end]);
+    return out;
+  }
+
+  // The last 7 days, one row each (today on top), across 24 hours.
+  function timeline(ctx) {
+    const W = 340;
+    const LABEL = 34;
+    const PLOT = 298;
+    const ROW = 22;
+    const TOP = 16;
+    const rows = [ctx.today, ...ctx.days.slice(-(RECENT_DAYS - 1)).reverse()];
+    const H = TOP + rows.length * ROW + 2;
+    const totals = ctx.events.filter((e) => inDays(timeOf(e), [rows[rows.length - 1], ctx.today]));
+    const total = (type) => totals.filter((e) => e.type === type).length;
+    const accidents = totals.filter(isAccident).length;
+
+    const svg = svgEl('svg', {
+      class: 'timeline', viewBox: `0 0 ${W} ${H}`, role: 'img',
+      'aria-label': `Timeline of the last 7 days by time of day, with sleep, pees, poops, meals and accidents. `
+        + `In total: ${count(total('pee'), 'pee')}, ${count(total('poop'), 'poop')}, ${count(total('meal'), 'meal')}, ${count(accidents, 'accident')}.`,
+    });
+
+    [['12a', 0, 'start'], ['6a', 0.25, 'middle'], ['12p', 0.5, 'middle'], ['6p', 0.75, 'middle'], ['12a', 1, 'end']]
+      .forEach(([text, at, anchor]) => {
+        svg.append(svgEl('text', { class: 'tl-axis', x: LABEL + at * PLOT, y: 9, 'text-anchor': anchor }, text));
+        svg.append(svgEl('line', { class: 'tl-grid', x1: LABEL + at * PLOT, x2: LABEL + at * PLOT, y1: TOP, y2: H - 2 }));
+      });
+
+    rows.forEach((dayStart, i) => {
+      const dayEnd = addDays(dayStart, 1);
+      const y = TOP + i * ROW;
+      const mid = y + ROW / 2;
+      const x = (ms) => LABEL + ((Math.min(Math.max(ms, dayStart), dayEnd) - dayStart) / (dayEnd - dayStart)) * PLOT;
+
+      svg.append(svgEl('text', { class: 'tl-label', x: 0, y: mid + 3.5 },
+        new Date(dayStart).toLocaleDateString([], { weekday: 'short' })));
+      svg.append(svgEl('rect', { class: 'tl-track', x: LABEL, y: y + 3, width: PLOT, height: ROW - 6, rx: 3 }));
+
+      // An overnight session shows on both days it touches.
+      for (const session of ctx.sessions) {
+        for (const [from, to] of sleepIntervals(session, ctx.now)) {
+          if (to <= dayStart || from >= dayEnd) continue;
+          svg.append(svgEl('rect', {
+            class: 'tl-sleep', x: x(from).toFixed(1), y: y + 3, width: (x(to) - x(from)).toFixed(1), height: ROW - 6,
+          }));
+        }
+      }
+
+      for (const event of eventsOn(ctx, dayStart)) {
+        const cx = x(timeOf(event)).toFixed(1);
+        if (event.type === 'meal') {
+          svg.append(svgEl('rect', { class: 'tl-meal', x: Number(cx) - 2, y: mid - 5, width: 4, height: 10, rx: 1 }));
+        } else if (isAccident(event)) {
+          svg.append(svgEl('circle', { class: 'tl-ring', cx, cy: mid, r: 6 }));
+          svg.append(svgEl('circle', { class: 'tl-accident', cx, cy: mid, r: 3 }));
+        } else if (event.type === 'pee' || event.type === 'poop') {
+          svg.append(svgEl('circle', { class: `tl-${event.type}`, cx, cy: mid, r: 3 }));
+        }
+      }
+    });
+    return svg;
+  }
+
+  // --- the blocks. Each returns the nodes that go inside its panel. ---
+
+  const lead = (text) => h('p', { class: 'trend-lead' }, text);
+  const sub = (text) => h('p', { class: 'trend-sub' }, text);
+  const chartTitle = (text) => h('p', { class: 'chart-title' }, text);
+
+  function timelineBlock(ctx) {
+    return [
+      lead('Sleep, potty trips and meals, day by day.'),
+      timeline(ctx),
+      h('div', { class: 'legend' },
+        h('span', null, h('i', { class: 'swatch sleep' }), 'Sleep'),
+        h('span', null, h('i', { class: 'swatch pee' }), 'Pee'),
+        h('span', null, h('i', { class: 'swatch poop' }), 'Poop'),
+        h('span', null, h('i', { class: 'swatch meal' }), 'Meal'),
+        h('span', null, h('i', { class: 'swatch accident' }), 'Accident')),
+    ];
+  }
+
+  function napsBlock(ctx) {
+    const naps = ctx.sessions.filter((s) => !s.overnight && s.end !== null && inDays(s.start, ctx.recent));
+    if (naps.length < MIN_SAMPLES) return [sub('Not enough naps logged this week to show a pattern.')];
+
+    const loggedDays = loggedIn(ctx, ctx.recent);
+    const perDay = mean(loggedDays.map((d) => naps.filter((s) => startOfDay(s.start) === d).length));
+    const typical = median(naps.map((s) => s.end - s.start));
+    const longest = Math.max(...naps.map((s) => s.end - s.start));
+
+    // Awake window: end of one sleep to the start of the next, both in the daytime.
+    const awake = [];
+    ctx.sessions.forEach((session, i) => {
+      const next = ctx.sessions[i + 1];
+      if (!next || session.end === null || !inDays(session.end, ctx.recent)) return;
+      if (isNightHour(session.end) || isNightHour(next.start)) return;
+      const gap = next.start - session.end;
+      if (gap > 0 && gap <= MAX_GAP_MS) awake.push(gap);
+    });
+    const readyAfter = awake.length >= MIN_SAMPLES ? median(awake) : null;
+
+    const starts = ctx.sessions
+      .filter((s) => !s.overnight && inDays(s.start, ctx.fortnight)).map((s) => s.start);
+    return [
+      lead(`About ${tidy(perDay)} naps a day, usually ${duration(typical)} long.`),
+      readyAfter !== null && lead(`Usually ready for a nap after about ${duration(readyAfter)} awake.`),
+      sub(`Longest nap this week: ${duration(longest)}.${readyAfter !== null
+        ? ` Guide at ${ageWeeks()} wks: a nap after about ${duration(guide().awake.amber * MIN_MS)} awake.` : ''}`),
+      chartTitle('When he naps (last 14 days)'),
+      hourHistogram(starts, { tone: 'sleep', what: 'Nap start times over the last 14 days' }),
+    ];
+  }
+
+  function nightsBlock(ctx) {
+    const nights = ctx.sessions.filter((s) => s.overnight && s.end !== null && s.end >= ctx.recent[0] && s.end <= ctx.now);
+    if (nights.length < MIN_SAMPLES) return [sub('Not enough nights logged this week to show a pattern.')];
+
+    const longest = (s) => Math.max(...gapsBetween([s.start, ...s.nightBreaks, s.end]));
+    const bed = median(nights.map((s) => sinceNoon(s.start)));
+    const up = median(nights.map((s) => sinceNoon(s.end)));
+    const breaks = mean(nights.map((s) => s.nightBreaks.length));
+
+    const last14 = ctx.sessions
+      .filter((s) => s.overnight && s.end !== null && s.end >= ctx.fortnight[0] && s.end <= ctx.now).slice(-14);
+    const hours = last14.map((s) => longest(s) / HOUR_MS);
+    return [
+      lead(`Usually asleep around ${clockOfNoonMinutes(bed)} and up around ${clockOfNoonMinutes(up)}.`),
+      lead(`Longest stretch without a break: usually ${duration(median(nights.map(longest)))}.`),
+      sub(`${tidy(breaks)} potty ${breaks === 1 ? 'break' : 'breaks'} a night on average.`),
+      chartTitle('Longest stretch each night (hours)'),
+      bars(hours, {
+        tone: 'sleep',
+        labels: last14.map((s) => dayLabel(s.end)),
+        label: `Longest stretch asleep each night, last ${last14.length} nights: ${describeValues(hours, (v) => duration(v * HOUR_MS))}.`,
+      }),
+    ];
+  }
+
+  function totalSleepBlock(ctx) {
+    const [low, high] = guide().sleepHours;
+    const perDay = ctx.days.map((d) => (ctx.logged.has(d)
+      ? sleptBetween(ctx.sessions, d, addDays(d, 1)) / HOUR_MS : null));
+    const week = perDay.slice(-RECENT_DAYS).filter((v) => v !== null);
+    const average = mean(week);
+    return [
+      lead(`Averaging ${duration(average * HOUR_MS)} a day over the last week.`),
+      sub(`Guide for ${ageWeeks()} weeks: ${low}–${high}h a day (shaded).`),
+      bars(perDay, {
+        tone: 'sleep',
+        band: [low, high],
+        labels: ctx.days.map(dayLabel),
+        label: `Sleep per day for the last 28 days, with the ${low} to ${high} hour guide: ${describeValues(perDay, (v) => duration(v * HOUR_MS))}.`,
+      }),
+    ];
+  }
+
+  // First event of one of `types` from `from` to `from + limit`, or null. `events` is oldest first.
+  function firstWithin(events, types, from, limit) {
+    return events.find((e) => types.includes(e.type) && timeOf(e) >= from && timeOf(e) <= from + limit) || null;
+  }
+
+  // For each trigger: did the follow-up happen in time, and how long after?
+  function followUps(ctx, triggers, types, limit, endEventCounts = false) {
+    const cutoff = ctx.now - limit; // a trigger too recent to have had its chance proves nothing
+    const lags = [];
+    let total = 0;
+    for (const trigger of triggers) {
+      if (trigger.at < ctx.fortnight[0] || trigger.at > cutoff) continue;
+      total += 1;
+      if (endEventCounts && trigger.endEvent && types.includes(trigger.endEvent.type)) {
+        lags.push(0); // the wake-up and the pee were one entry
+        continue;
+      }
+      const found = firstWithin(ctx.events, types, trigger.at, limit);
+      if (found) lags.push(timeOf(found) - trigger.at);
+    }
+    return { total, lags };
+  }
+
+  function pottyBlock(ctx) {
+    const weeks = [3, 2, 1, 0]; // weeks ago; 0 = the last 7 days
+    const weekDays = (w) => ctx.days.slice(TREND_DAYS - RECENT_DAYS * (w + 1), TREND_DAYS - RECENT_DAYS * w);
+    // Per logged day, so a week with a gap in the logging isn't unfairly low.
+    const perDay = (type, w) => {
+      const days = loggedIn(ctx, weekDays(w));
+      if (days.length < MIN_LOGGED_DAYS) return null;
+      return days.reduce((sum, d) => sum + eventsOn(ctx, d).filter((e) => e.type === type).length, 0) / days.length;
+    };
+    const pees = weeks.map((w) => perDay('pee', w));
+    const poops = weeks.map((w) => perDay('poop', w));
+    const weekLabels = ['21–28d ago', '14–21d ago', '7–14d ago', 'last 7d'];
+
+    const peeTimes = ctx.events.filter((e) => e.type === 'pee' && inDays(timeOf(e), ctx.recent));
+    const gaps = [];
+    peeTimes.forEach((e, i) => {
+      const next = peeTimes[i + 1];
+      if (!next) return;
+      const a = timeOf(e);
+      const b = timeOf(next);
+      if (isNightHour(a) || isNightHour(b) || startOfDay(a) !== startOfDay(b) || b - a > MAX_GAP_MS) return;
+      gaps.push(b - a);
+    });
+
+    const wakings = ctx.sessions.filter((s) => s.end !== null).map((s) => ({ at: s.end, endEvent: s.endEvent }));
+    const meals = ctx.events.filter((e) => e.type === 'meal').map((e) => ({ at: timeOf(e) }));
+    const active = ctx.events.filter((e) => ACTIVITY.includes(e.type)).map((e) => ({ at: timeOf(e) }));
+    const afterWaking = followUps(ctx, wakings, ['pee'], 30 * MIN_MS, true);
+    const afterMeal = followUps(ctx, meals, ['poop'], 90 * MIN_MS);
+    const afterActive = followUps(ctx, active, ['pee'], 30 * MIN_MS);
+
+    const lines = [];
+    if (afterWaking.total >= MIN_SAMPLES + 2) {
+      lines.push(`Pees within 30 min of waking ${percent(afterWaking.lags.length, afterWaking.total)} of the time.`);
+    }
+    if (afterMeal.total >= MIN_SAMPLES + 2 && afterMeal.lags.length >= MIN_SAMPLES + 2) {
+      lines.push(`Poops about ${duration(median(afterMeal.lags))} after a meal (${afterMeal.lags.length} of ${count(afterMeal.total, 'meal')}).`);
+    }
+    if (afterActive.total >= MIN_SAMPLES + 2) {
+      lines.push(`Pees within 30 min of a walk, play or training ${percent(afterActive.lags.length, afterActive.total)} of the time.`);
+    }
+
+    const poopTimes = ctx.events.filter((e) => e.type === 'poop' && inDays(timeOf(e), ctx.fortnight)).map(timeOf);
+    return [
+      lead(`About ${tidy(pees[3])} pees and ${tidy(poops[3])} poops a day over the last week.`),
+      gaps.length >= MIN_SAMPLES && lead(`Usually about ${duration(median(gaps))} between pees in the daytime.`),
+      ...lines.map(sub),
+      chartTitle('Pees per day, by week'),
+      bars(pees, {
+        tone: 'pee', labels: weekLabels,
+        label: `Pees per day, by week, oldest first: ${pees.map((v) => (v === null ? 'no data' : tidy(v))).join(', ')}.`,
+      }),
+      chartTitle('Poops per day, by week'),
+      bars(poops, {
+        tone: 'poop', labels: weekLabels,
+        label: `Poops per day, by week, oldest first: ${poops.map((v) => (v === null ? 'no data' : tidy(v))).join(', ')}.`,
+      }),
+      chartTitle('When he poops (last 14 days)'),
+      hourHistogram(poopTimes, { tone: 'poop', what: 'Poop times over the last 14 days' }),
+    ];
+  }
+
+  function accidentsBlock(ctx) {
+    const accidents = ctx.events.filter(isAccident);
+    if (!accidents.length) return [lead('No accidents in the last 4 weeks. 🎉')];
+
+    // Four weeks starting on Monday; the last one is this week so far.
+    const monday = addDays(ctx.today, -((new Date(ctx.today).getDay() + 6) % 7));
+    const starts = [3, 2, 1, 0].map((w) => addDays(monday, -7 * w));
+    const perWeek = starts.map((from) => accidents.filter((e) => timeOf(e) >= from && timeOf(e) < addDays(from, 7)).length);
+    const labels = starts.map((from, i) => (i === 3 ? 'this week' : i === 2 ? 'last week' : shortDate(from)));
+
+    const potty = ctx.events.filter((e) => POTTY.includes(e.type) && inDays(timeOf(e), ctx.recent));
+    const inside = potty.filter(isAccident).length;
+
+    // How long since his last outside pee, at the moment of each accident.
+    const sinceOutside = accidents.map((a) => {
+      const before = ctx.list.find((e) => e.type === 'pee' && !isAccident(e) && timeOf(e) < timeOf(a));
+      return before ? timeOf(a) - timeOf(before) : null;
+    }).filter((gap) => gap !== null && gap <= MAX_GAP_MS);
+
+    return [
+      lead(`${count(perWeek[3], 'accident')} this week, ${perWeek[2]} last week.`),
+      potty.length >= MIN_SAMPLES && sub(`Inside ${percent(inside, potty.length)} of potty trips over the last week.`),
+      sinceOutside.length >= MIN_SAMPLES && sub(`Accidents happen about ${duration(median(sinceOutside))} after his last outside pee.`),
+      chartTitle('Accidents per week'),
+      bars(perWeek, {
+        tone: 'accident', labels,
+        label: `Accidents per week, oldest first: ${perWeek.join(', ')}.`,
+      }),
+      chartTitle('When accidents happen (last 28 days)'),
+      hourHistogram(accidents.map(timeOf), { tone: 'accident', what: 'Accident times over the last 28 days' }),
+    ];
+  }
+
+  // "1/2 cup", "3/4 cup", "1 cup", "1 1/4 cup", "2 cups" -> cups. null if it isn't an amount in cups.
+  function cupsOf(detail) {
+    const match = String(detail).trim().toLowerCase()
+      .match(/^(?:(\d+(?:\.\d+)?)\s*)?(?:(\d+)\s*\/\s*(\d+)\s*)?cups?$/);
+    if (!match || (match[1] === undefined && match[2] === undefined)) return null;
+    if (match[3] !== undefined && Number(match[3]) === 0) return null;
+    return (match[1] ? Number(match[1]) : 0) + (match[2] ? Number(match[2]) / Number(match[3]) : 0);
+  }
+
+  function mealsBlock(ctx) {
+    // The 1st, 2nd, 3rd... meal of each recent day.
+    const times = Array.from({ length: CONFIG.mealsPerDay }, () => []);
+    for (const day of loggedIn(ctx, ctx.recent)) {
+      eventsOn(ctx, day).filter((e) => e.type === 'meal').slice(0, CONFIG.mealsPerDay)
+        .forEach((e, i) => times[i].push(sinceNoon(timeOf(e))));
+    }
+    const usual = times.filter((t) => t.length >= MIN_SAMPLES).map((t) => clockOfNoonMinutes(median(t)));
+
+    let skipped = 0;
+    const cups = ctx.fortnight.map((day) => {
+      const meals = eventsOn(ctx, day).filter((e) => e.type === 'meal');
+      if (!ctx.logged.has(day) || !meals.length) return null;
+      const amounts = meals.map((e) => cupsOf(detailOf(e)));
+      if (amounts.includes(null)) {
+        skipped += 1;
+        return null;
+      }
+      return amounts.reduce((a, b) => a + b, 0);
+    });
+    const have = cups.filter((v) => v !== null);
+
+    if (!usual.length && have.length < MIN_SAMPLES) return [sub('Not enough meals logged this week to show a pattern.')];
+    return [
+      usual.length > 0 && lead(`Meals around ${andList(usual)}.`),
+      have.length >= MIN_SAMPLES && lead(`About ${tidy(median(have))} ${median(have) === 1 ? 'cup' : 'cups'} a day.`),
+      skipped > 0 && sub(`${count(skipped, 'day')} left out because an amount wasn't in cups.`),
+      have.length >= MIN_SAMPLES && chartTitle('Food per day (cups, last 14 days)'),
+      have.length >= MIN_SAMPLES && bars(cups, {
+        tone: 'meal', labels: ctx.fortnight.map(dayLabel),
+        label: `Food per day in cups, last 14 days: ${describeValues(cups, tidy)}.`,
+      }),
+    ];
+  }
+
+  function activityBlock(ctx) {
+    const minutes = ctx.fortnight.map((day) => (ctx.logged.has(day)
+      ? eventsOn(ctx, day).filter((e) => ACTIVITY.includes(e.type))
+        .reduce((sum, e) => sum + (Number(e.duration_min) || 0), 0)
+      : null));
+    const recentMinutes = minutes.slice(-RECENT_DAYS).filter((v) => v !== null);
+    const each = Math.floor(ageMonths() * CONFIG.exerciseMinPerMonthOfAge);
+
+    // Training sessions per skill over the last 7 days, most practised first.
+    const skills = new Map();
+    for (const day of ctx.recent) {
+      for (const e of eventsOn(ctx, day).filter((x) => x.type === 'training')) {
+        const name = detailOf(e).trim() || 'Other';
+        const key = name.toLowerCase();
+        skills.set(key, { name: skills.get(key)?.name || name, n: (skills.get(key)?.n || 0) + 1 });
+      }
+    }
+    const ranked = [...skills.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+
+    return [
+      lead(`About ${Math.round(median(recentMinutes))} min a day of walks, play and training.`),
+      sub(`Guide: about ${each} min per session at ${ageWeeks()} wks.`),
+      chartTitle('Minutes per day (last 14 days)'),
+      bars(minutes, {
+        tone: '', labels: ctx.fortnight.map(dayLabel),
+        label: `Active minutes per day, last 14 days: ${describeValues(minutes, (v) => `${Math.round(v)} min`)}.`,
+      }),
+      ranked.length > 0 && chartTitle('Training this week'),
+      ranked.length > 0 && h('ul', { class: 'skill-list' }, ranked.map((s) => h('li', null, `${s.name} × ${s.n}`))),
+    ];
+  }
+
+  const BLOCKS = [
+    ['Daily timeline', timelineBlock],
+    ['Naps', napsBlock],
+    ['Nights', nightsBlock],
+    ['Total sleep', totalSleepBlock],
+    ['Potty', pottyBlock],
+    ['Accidents', accidentsBlock],
+    ['Meals', mealsBlock],
+    ['Activity and training', activityBlock],
+  ];
+
+  function trendBlock(title, ctx, build) {
+    const body = ctx.missing > 0
+      ? [h('p', { class: 'empty' }, `Needs ${count(ctx.missing, 'more day')} of logging`)]
+      : build(ctx);
+    return h('section', null,
+      h('h3', { class: 'block-heading' }, title),
+      h('div', { class: 'panel' }, body));
+  }
+
+  // --- weight: the top of the Trends tab ---
+
+  let weightsExpanded = false;
+
+  // Pounds a week: a least-squares line through the last 28 days of weigh-ins.
+  // Needs two weigh-ins at least 5 days apart, or the line would be guesswork.
+  function weightPerWeek(weights, now) {
+    const recent = weights.filter((e) => timeOf(e) >= now - TREND_DAYS * DAY_MS);
+    if (recent.length < 2) return null;
+    const xs = recent.map((e) => timeOf(e) / DAY_MS);
+    if (Math.max(...xs) - Math.min(...xs) < 5) return null;
+    const ys = recent.map((e) => Number(e.weight_lb));
+    const meanX = mean(xs);
+    const meanY = mean(ys);
+    const slope = xs.reduce((sum, x, i) => sum + (x - meanX) * (ys[i] - meanY), 0)
+      / xs.reduce((sum, x) => sum + (x - meanX) ** 2, 0);
+    return slope * 7;
+  }
+
+  function renderWeight(list, now) {
     const weights = list.filter((e) => e.type === 'weight' && Number(e.weight_lb) > 0);
     if (!weights.length) {
       mount($('weight'), h('p', { class: 'empty' }, 'No weigh-ins yet.'));
@@ -612,15 +1277,50 @@
     }
     const [latest, previous] = weights;
     const change = previous && Number(latest.weight_lb) - Number(previous.weight_lb);
+    const perWeek = weightPerWeek(weights, now);
+    const oldestFirst = weights.slice().reverse();
+    const pounds = weights.map((e) => Number(e.weight_lb));
+    const trend = perWeek === null ? null
+      : Math.abs(perWeek) < 0.05 ? 'Holding steady'
+      : `${perWeek > 0 ? 'Gaining' : 'Losing'} ~${Math.abs(perWeek).toFixed(1)} lb a week`;
+
     mount($('weight'),
       h('div', { class: 'weight-latest' }, `${latest.weight_lb} lb`),
       previous && h('div', { class: 'card-sub' },
         `${change >= 0 ? '+' : '−'}${Math.abs(change).toFixed(1)} lb since ${shortDate(timeOf(previous))}`),
-      weights.length > 1 && sparkline(weights.slice().reverse()),
-      h('ul', { class: 'weight-list' }, weights.slice(0, 5).map((e) => h('li', null,
+      trend && h('p', { class: 'trend-lead' }, trend),
+      weights.length > 1 && sparkline(oldestFirst, { tall: true }),
+      weights.length > 1 && h('div', { class: 'chart-labels' },
+        h('span', null, shortDate(timeOf(oldestFirst[0]))),
+        h('span', null, `low ${Math.min(...pounds).toFixed(1)} · high ${Math.max(...pounds).toFixed(1)} lb`),
+        h('span', null, shortDate(timeOf(oldestFirst[oldestFirst.length - 1])))),
+      h('ul', { class: 'weight-list' }, (weightsExpanded ? weights : weights.slice(0, 5)).map((e) => h('li', null,
         h('button', { type: 'button', 'data-id': e.id, onclick: () => openEdit(e.id) },
           h('span', null, shortDate(timeOf(e))),
-          h('span', null, `${e.weight_lb} lb`))))));
+          h('span', null, `${e.weight_lb} lb`))))),
+      weights.length > 5 && h('button', {
+        type: 'button',
+        class: 'link-btn',
+        onclick: () => {
+          weightsExpanded = !weightsExpanded;
+          render();
+        },
+      }, weightsExpanded ? 'Show fewer' : `Show all ${weights.length}`));
+  }
+
+  // What the Trends tab was last drawn from. cache and queue are replaced, never edited
+  // in place, so comparing them is an exact "has anything changed?", edits included.
+  let trendsDrawn = null;
+
+  function renderTrends(list, sessions) {
+    const now = Date.now();
+    const state = { cache, queue, day: dateStamp(now), expanded: weightsExpanded };
+    if (trendsDrawn && Object.keys(state).every((key) => trendsDrawn[key] === state[key])) return;
+    trendsDrawn = state;
+
+    renderWeight(list, now);
+    const ctx = trendContext(list, sessions, now);
+    mount($('trends'), BLOCKS.map(([title, build]) => trendBlock(title, ctx, build)));
   }
 
   function renderStatus() {
@@ -644,35 +1344,62 @@
     el.classList.toggle('warn', warn);
   }
 
+  // ---------- tabs ----------
+
+  const VIEWS = ['now', 'history', 'trends'];
+  let view = 'now';
+
+  function showView(name, { scroll = true } = {}) {
+    view = VIEWS.includes(name) ? name : 'now';
+    VIEWS.forEach((v) => { $(`view-${v}`).hidden = v !== view; });
+    document.querySelectorAll('#tabbar [data-view]').forEach((b) => {
+      if (b.dataset.view === view) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
+    // replaceState, not pushState: an installed app has no back button to use a stack of tabs.
+    history.replaceState(null, '', view === 'now' ? location.pathname : `#${view}`);
+    if (view === 'history') historyShown = DAYS_PER_PAGE;
+    if (scroll) window.scrollTo(0, 0);
+    render();
+  }
+
+  // Only the visible tab is drawn; the others catch up when opened.
   function render() {
     if ($('home').hidden) return;
     const list = visibleEvents();
     const sessions = sleepSessions(list);
     $('age').textContent = `· ${ageWeeks()} wks`;
     renderStatus();
-    renderNudge(sessions);
-    renderCards(list, sessions);
-    renderQuick(sessions);
-    renderFeed(list, sessions);
-    renderWeight(list);
+    if (view === 'now') {
+      renderNudge(sessions);
+      renderCards(list, sessions);
+    } else if (view === 'history') {
+      renderHistory(list, sessions);
+    } else {
+      renderTrends(list, sessions);
+    }
   }
 
   // ---------- logging sheet ----------
 
   let draft = null;
 
+  // kind: a type key, or 'potty' (pee + poop), 'sleep' (asleep or woke up, whichever is next),
+  // 'accident' (a pee or poop inside) or 'activity' (walk, play or training).
   // at: preset the time instead of "Now".
   function openNew(kind, at) {
     const list = visibleEvents();
-    const type = kind === 'potty' ? 'pee'
+    const type = kind === 'potty' || kind === 'accident' ? 'pee'
       : kind === 'sleep' ? (isNapping(sleepSessions(list)) ? 'wake' : 'sleep_start')
+      : kind === 'activity' ? (list.find((e) => ACTIVITY.includes(e.type))?.type || 'walk')
       : kind;
     const lastMeal = list.find((e) => e.type === 'meal');
     openSheet({
       kind,
       original: null,
       type,
-      detail: POTTY.includes(type) ? 'outside'
+      detail: kind === 'accident' ? 'inside'
+        : POTTY.includes(type) ? 'outside'
         : type === 'meal' ? detailOf(lastMeal || {})
         : type === 'sleep_start' ? 'crate'
         : '',
@@ -706,6 +1433,7 @@
     draft = next;
     const { kind, original } = draft;
     const title = kind === 'potty' ? 'Potty: pee + poop'
+      : kind === 'accident' ? 'Log accident'
       : kind === 'sleep' ? 'Sleep'
       : typeInfo(draft.type).label;
     $('sheet-title').textContent = original ? `Edit: ${title}` : title;
@@ -729,6 +1457,18 @@
       });
       return field(label, row.el, input);
     };
+
+    if (kind === 'accident') {
+      body.push(field('What', choices([['pee', 'Pee'], ['poop', 'Poop']], draft.type,
+        (v) => { draft.type = v; }).el));
+    }
+
+    if (kind === 'activity') {
+      // Rebuild the sheet on a switch: Training has a Skill field the others don't.
+      // The time, who and note live in draft, so they survive the rebuild.
+      body.push(field('What', choices(ACTIVITY.map((t) => [t, typeInfo(t).label]), draft.type,
+        (v) => openSheet({ ...draft, type: v, detail: '' })).el));
+    }
 
     if (kind === 'potty' || POTTY.includes(draft.type)) {
       body.push(field('Where', choices([['outside', 'Outside'], ['inside', 'Inside (accident)']],
@@ -802,7 +1542,8 @@
     body.push(field('Note', notes));
 
     $('sheet-body').replaceChildren(...body);
-    $('sheet').showModal();
+    // Rebuilding an open sheet (the walk / play picker) must not call showModal() again: it can throw in older Safari.
+    if (!$('sheet').open) $('sheet').showModal();
     $('sheet').scrollTop = 0;
     focusTarget.focus({ preventScroll: true });
   }
@@ -848,7 +1589,9 @@
     $('sheet').close();
     saveEvents(changes);
 
-    const label = kind === 'potty' ? 'pee + poop' : typeInfo(type).label.toLowerCase();
+    const label = kind === 'potty' ? 'pee + poop'
+      : kind === 'accident' ? `${typeInfo(type).label.toLowerCase()} ${String(draft.detail).trim()}`
+      : typeInfo(type).label.toLowerCase();
     toast(original ? 'Saved' : `Logged ${label}`, 'Undo', () => saveEvents(
       original ? [original] : changes.map((e) => ({ ...e, deleted: true }))));
   }
@@ -923,6 +1666,8 @@
 
   function showSetup() {
     $('home').hidden = true;
+    $('tabbar').hidden = true;
+    $('add-menu').close();
     $('setup').hidden = false;
     setupPerson = settings?.person || null;
     $('setup-people').replaceChildren(...choices(CONFIG.people.map((p) => [p, `I'm ${p}`]), setupPerson,
@@ -940,10 +1685,12 @@
     $('setup-upload-text').textContent = `Also send the ${onPhone} ${onPhone === 1 ? 'entry' : 'entries'} already on this phone`;
   }
 
+  // Always lands on Now: a reopened app should show the status cards first.
   function showHome() {
     $('setup').hidden = true;
     $('home').hidden = false;
-    render();
+    $('tabbar').hidden = false;
+    showView('now');
   }
 
   function setupError(message) {
@@ -1037,6 +1784,14 @@
   $('sheet-close').addEventListener('click', () => $('sheet').close());
   $('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) $('sheet').close(); });
   $('export').addEventListener('click', exportCsv);
+  $('potty-btn').addEventListener('click', () => openNew('potty'));
+  $('open-add').addEventListener('click', openAddMenu);
+  $('add-close').addEventListener('click', () => $('add-menu').close());
+  $('add-menu').addEventListener('click', (e) => { if (e.target === $('add-menu')) $('add-menu').close(); });
+  $('tabbar').addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-view]');
+    if (tab) showView(tab.dataset.view);
+  });
 
   document.addEventListener('visibilitychange', refresh);
   window.addEventListener('focus', refresh);

@@ -6,8 +6,8 @@ window.GOOSE_CONFIG = {
   birthday: '2026-09-22',
   people: ['Max', 'Kara'],
 
-  // Order here is the order of the log buttons. The keys are what's written to
-  // the Sheet's "type" column, so don't rename one after you've used it.
+  // Order here is the order of the buttons in the ＋ menu. The keys are what's
+  // written to the Sheet's "type" column, so don't rename one after you've used it.
   // A new line (e.g. meds: { label: 'Meds', emoji: '💊' }) adds a button.
   types: {
     pee: { label: 'Pee', emoji: '💧' },
@@ -52,6 +52,7 @@ window.GOOSE_CONFIG = {
   durations: [5, 10, 15, 30],
   skills: ['Sit', 'Name', 'Come', 'Leave it', 'Crate', 'Leash'],
 
-  // How many days of history the phone downloads (weights are always all-time).
-  historyDays: 14,
+  // How many days of history the phone downloads (weights and accidents are
+  // always all-time). 28 = four whole weeks, for week-over-week trends.
+  historyDays: 28,
 };
