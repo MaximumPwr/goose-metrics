@@ -64,4 +64,4 @@ Check: log a pee on one phone, then open the app on the other. It should appear 
 | "Sheet error: the KEY script property is not set" | Step 1.5 was skipped. |
 | Changed `Code.gs`, nothing happens | Deploy a **new version** (see above). |
 
-To change the key, edit the script property, then enter the new key on both phones (⚙︎ in the app).
+To change the key, edit the script property, then enter the new key on both phones (the Settings tab in the app).

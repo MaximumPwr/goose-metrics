@@ -104,7 +104,7 @@ button:disabled { opacity: 0.5; }
 }
 
 /* Leaves room for the fixed tab bar and its raised ＋ button. */
-#home { padding-bottom: calc(env(safe-area-inset-bottom) + 100px); }
+#home, #setup { padding-bottom: calc(env(safe-area-inset-bottom) + 100px); }
 
 /* ---------- header ---------- */
 
@@ -248,7 +248,8 @@ button.card {
   max-width: 520px;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  /* Five equal slots: two tabs, the ＋ dead centre, two tabs. */
+  grid-template-columns: repeat(5, 1fr);
   align-items: center;
   padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   background: var(--bg);
