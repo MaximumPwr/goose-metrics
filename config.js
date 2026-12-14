@@ -72,6 +72,57 @@ window.GOOSE_CONFIG = {
   skills: ['Sit', 'Name', 'Come', 'Leave it', 'Stay', 'Crate', 'Leash'],
   socialKinds: ['New person', 'Dog', 'Kids', 'Sound', 'Place', 'Surface', 'Handling', 'Car'],
   socialWindowWeeks: 16, // new things are easiest to accept before about this age
+  // The tip shown when one of those kinds hasn't been logged this week.
+  socialIdeas: {
+    'New person': 'No new people this week: have a friend in a hat or glasses say hello.',
+    Dog: 'No new dogs this week: meet a calm, vaccinated dog.',
+    Kids: 'No kids this week: let him watch children play from a comfy distance.',
+    Sound: 'No new sounds this week: try the vacuum or doorbell from a distance, with treats.',
+    Place: 'No new places this week: carry him somewhere new, like outside a shop.',
+    Surface: 'No new surfaces this week: try tile, gravel, a metal lid or a wobbly board.',
+    Handling: 'No handling practice this week: touch his paws, ears and mouth, with treats.',
+    Car: 'No car rides this week: try a short, happy trip.',
+  },
+
+  // What's going on at each age, shown under "This week" in Trends. Rules of
+  // thumb again. The first row whose untilWeeks is above his age is the one used.
+  stages: [
+    {
+      untilWeeks: 12,
+      name: 'First experiences',
+      about: 'Prime socialization time, with a first fear period. Keep new things calm, happy and short.',
+      focus: ['Gentle handling', 'Crate comfort', 'His name', 'Sit'],
+      skills: ['Name', 'Sit', 'Crate'],
+    },
+    {
+      untilWeeks: 16,
+      name: 'Socialization window closing',
+      about: 'The easy window for new things closes around 16 weeks, and teething starts.',
+      focus: ['Lots of safe new experiences', 'Bite inhibition', 'Come', 'Getting used to the leash'],
+      skills: ['Come', 'Leash'],
+    },
+    {
+      untilWeeks: 26,
+      name: 'Teething',
+      about: 'Chewing is in full swing. Adult teeth are usually in by about 6 months.',
+      focus: ['Leave it', 'Stay', 'Loose leash walking', 'Time alone'],
+      skills: ['Leave it', 'Stay', 'Leash'],
+    },
+    {
+      untilWeeks: 52,
+      name: 'Adolescence',
+      about: 'Selective hearing is normal now, and a second fear period is possible.',
+      focus: ['Recall', 'Impulse control', 'Consistency'],
+      skills: ['Come', 'Leave it', 'Stay'],
+    },
+    {
+      untilWeeks: null,
+      name: 'Young adult',
+      about: 'Growing up. Keep the good habits going.',
+      focus: ['Keep recall sharp', 'Daily exercise', 'Refresh old skills'],
+      skills: ['Come', 'Leave it'],
+    },
+  ],
 
   // How many days of history the phone downloads (weights and accidents are
   // always all-time). 28 = four whole weeks, for week-over-week trends.
