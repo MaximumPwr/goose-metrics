@@ -223,6 +223,7 @@
   const ageWeeks = () => Math.floor(ageDays() / 7);
   const ageMonths = () => ageDays() / (365.25 / 12);
   const guide = () => CONFIG.ageGuide.find((row) => row.untilWeeks === null || ageWeeks() < row.untilWeeks);
+  const holdHours = () => ageMonths() + 1; // roughly how long a puppy can hold it
 
   // ---------- sleep ----------
 
@@ -552,10 +553,9 @@
   function renderNudge(sessions) {
     const now = Date.now();
     const night = sessions.filter((s) => s.overnight).pop();
-    const holdHours = ageMonths() + 1; // roughly how long a puppy can hold it
     const missing = night && night.end !== null
       && isSameDay(night.end, now) && new Date(now).getHours() < 12
-      && night.end - night.start > holdHours * HOUR_MS
+      && night.end - night.start > holdHours() * HOUR_MS
       && !night.nightBreaks.length
       && store.get('noNightBreaks', null) !== night.startEvent.id;
     if (!missing) return mount($('nudge'));
@@ -567,7 +567,7 @@
 
     mount($('nudge'), h('div', { class: 'nudge' },
       h('strong', null, 'No night potty breaks logged'),
-      h('p', null, `${duration(night.end - night.start)} ${where}, he can usually hold ~${Math.round(holdHours * 2) / 2}h`),
+      h('p', null, `${duration(night.end - night.start)} ${where}, he can usually hold ~${Math.round(holdHours() * 2) / 2}h`),
       // mount() only swaps nodes when the HTML differs, so what the taps use is in data- attributes too.
       h('div', { class: 'nudge-actions' },
         h('button', {
@@ -818,6 +818,7 @@
   const tidy = (n) => String(Number(n.toFixed(1)));
   const percent = (part, whole) => `${Math.round((part / whole) * 100)}%`;
   const andList = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
+  const shortDuration = (ms) => duration(ms).replace(/ 0m$/, '');
 
   // Everything a block needs, worked out once per draw.
   function trendContext(list, sessions, now) {
@@ -987,6 +988,16 @@
   const sub = (text) => h('p', { class: 'trend-sub' }, text);
   const chartTitle = (text) => h('p', { class: 'chart-title' }, text);
 
+  // A number against what's typical at his age. low = null means "up to high".
+  function baseline(value, [low, high], what, format = tidy) {
+    const at = Math.round(value * 10) / 10; // judge what's on screen, so "12" is never "above 12"
+    const verdict = low !== null && at < low ? '↓ below' : at > high ? '↑ above' : 'in range';
+    const range = low === null ? `up to ${format(high)}`
+      : low === high ? format(low)
+      : `${format(low)}–${format(high)}`;
+    return h('p', { class: 'trend-baseline' }, `Typical at ${ageWeeks()} wks: ${range} ${what} · ${verdict}`);
+  }
+
   function timelineBlock(ctx) {
     return [
       lead('Sleep, potty trips and meals, day by day.'),
@@ -1022,11 +1033,13 @@
 
     const starts = ctx.sessions
       .filter((s) => !s.overnight && inDays(s.start, ctx.fortnight)).map((s) => s.start);
+    const { amber, red } = guide().awake;
     return [
       lead(`About ${tidy(perDay)} naps a day, usually ${duration(typical)} long.`),
+      baseline(perDay, guide().napsPerDay, 'a day'),
       readyAfter !== null && lead(`Usually ready for a nap after about ${duration(readyAfter)} awake.`),
-      sub(`Longest nap this week: ${duration(longest)}.${readyAfter !== null
-        ? ` Guide at ${ageWeeks()} wks: a nap after about ${duration(guide().awake.amber * MIN_MS)} awake.` : ''}`),
+      readyAfter !== null && baseline(readyAfter, [amber * MIN_MS, red * MIN_MS], 'awake', shortDuration),
+      sub(`Longest nap this week: ${duration(longest)}.`),
       chartTitle('When he naps (last 14 days)'),
       hourHistogram(starts, { tone: 'sleep', what: 'Nap start times over the last 14 days' }),
     ];
@@ -1044,10 +1057,14 @@
     const last14 = ctx.sessions
       .filter((s) => s.overnight && s.end !== null && s.end >= ctx.fortnight[0] && s.end <= ctx.now).slice(-14);
     const hours = last14.map((s) => longest(s) / HOUR_MS);
+    const stretch = median(nights.map(longest));
+    const hold = (Math.round(holdHours() * 2) / 2) * HOUR_MS;
     return [
       lead(`Usually asleep around ${clockOfNoonMinutes(bed)} and up around ${clockOfNoonMinutes(up)}.`),
-      lead(`Longest stretch without a break: usually ${duration(median(nights.map(longest)))}.`),
+      lead(`Longest stretch without a break: usually ${duration(stretch)}.`),
+      baseline(stretch, [hold - HOUR_MS / 2, hold + HOUR_MS / 2], 'at a stretch', shortDuration),
       sub(`${tidy(breaks)} potty ${breaks === 1 ? 'break' : 'breaks'} a night on average.`),
+      baseline(breaks, guide().nightBreaks, 'breaks a night'),
       chartTitle('Longest stretch each night (hours)'),
       bars(hours, {
         tone: 'sleep',
@@ -1065,7 +1082,7 @@
     const average = mean(week);
     return [
       lead(`Averaging ${duration(average * HOUR_MS)} a day over the last week.`),
-      sub(`Guide for ${ageWeeks()} weeks: ${low}–${high}h a day (shaded).`),
+      baseline(average, [low, high], 'hours a day (shaded)'),
       bars(perDay, {
         tone: 'sleep',
         band: [low, high],
@@ -1143,7 +1160,11 @@
     const poopTimes = ctx.events.filter((e) => e.type === 'poop' && inDays(timeOf(e), ctx.fortnight)).map(timeOf);
     return [
       lead(`About ${tidy(pees[3])} pees and ${tidy(poops[3])} poops a day over the last week.`),
+      baseline(pees[3], guide().peesPerDay, 'pees a day'),
+      baseline(poops[3], guide().poopsPerDay, 'poops a day'),
       gaps.length >= MIN_SAMPLES && lead(`Usually about ${duration(median(gaps))} between pees in the daytime.`),
+      gaps.length >= MIN_SAMPLES
+        && baseline(median(gaps), [null, holdHours() * HOUR_MS], 'between pees', shortDuration),
       ...lines.map(sub),
       chartTitle('Pees per day, by week'),
       bars(pees, {
@@ -1183,6 +1204,7 @@
       lead(`${count(perWeek[3], 'accident')} this week, ${perWeek[2]} last week.`),
       potty.length >= MIN_SAMPLES && sub(`Inside ${percent(inside, potty.length)} of potty trips over the last week.`),
       sinceOutside.length >= MIN_SAMPLES && sub(`Accidents happen about ${duration(median(sinceOutside))} after his last outside pee.`),
+      h('p', { class: 'trend-baseline' }, CONFIG.accidentNote),
       chartTitle('Accidents per week'),
       bars(perWeek, {
         tone: 'accident', labels,
@@ -1244,6 +1266,10 @@
       : null));
     const recentMinutes = minutes.slice(-RECENT_DAYS).filter((v) => v !== null);
     const each = Math.floor(ageMonths() * CONFIG.exerciseMinPerMonthOfAge);
+    // The guide is for one walk or play session; training is brain work, so it's left out.
+    const lengths = ctx.recent.flatMap((day) => eventsOn(ctx, day))
+      .filter((e) => (e.type === 'walk' || e.type === 'play') && Number(e.duration_min) > 0)
+      .map((e) => Number(e.duration_min));
 
     // Training sessions per skill over the last 7 days, most practised first.
     const skills = new Map();
@@ -1258,7 +1284,9 @@
 
     return [
       lead(`About ${Math.round(median(recentMinutes))} min a day of walks, play and training.`),
-      sub(`Guide: about ${each} min per session at ${ageWeeks()} wks.`),
+      lengths.length >= MIN_SAMPLES
+        ? baseline(median(lengths), [null, each], 'per walk or play', (v) => `${Math.round(v)} min`)
+        : sub(`Guide: about ${each} min per session at ${ageWeeks()} wks.`),
       chartTitle('Minutes per day (last 14 days)'),
       bars(minutes, {
         tone: '', labels: ctx.fortnight.map(dayLabel),

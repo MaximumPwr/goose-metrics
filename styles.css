@@ -359,8 +359,9 @@ button.card {
 
 .trend-lead { margin: 0 0 4px; font-size: 16px; font-weight: 600; }
 .trend-sub { margin: 0 0 4px; font-size: 13px; color: var(--muted); }
+.trend-baseline { margin: 0 0 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .trend-lead + .trend-lead { margin-top: 8px; }
-.panel .trend-lead:last-child, .panel .trend-sub:last-child { margin-bottom: 0; }
+.panel > p:last-child { margin-bottom: 0; }
 .chart-title { margin: 14px 0 0; font-size: 12px; font-weight: 600; color: var(--muted); }
 
 .chart { margin-top: 6px; }

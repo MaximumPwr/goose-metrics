@@ -32,11 +32,25 @@ window.GOOSE_CONFIG = {
   // Guides that change as he grows. These are common rules of thumb, not vet
   // advice. The first row whose untilWeeks is above his age is the one used.
   // sleepHours: per 24h. awake: minutes before "Nap soon", then "Overtired".
+  // The rest are typical ranges that Trends compares him with: pees, poops and
+  // daytime naps a day, and potty breaks in a night.
   ageGuide: [
-    { untilWeeks: 16, sleepHours: [18, 20], awake: { amber: 60, red: 90 } },
-    { untilWeeks: 26, sleepHours: [16, 18], awake: { amber: 90, red: 120 } },
-    { untilWeeks: 52, sleepHours: [14, 16], awake: { amber: 120, red: 180 } },
-    { untilWeeks: null, sleepHours: [12, 14], awake: { amber: 180, red: 240 } },
+    {
+      untilWeeks: 16, sleepHours: [18, 20], awake: { amber: 60, red: 90 },
+      peesPerDay: [8, 12], poopsPerDay: [3, 5], napsPerDay: [4, 6], nightBreaks: [1, 2],
+    },
+    {
+      untilWeeks: 26, sleepHours: [16, 18], awake: { amber: 90, red: 120 },
+      peesPerDay: [6, 10], poopsPerDay: [2, 4], napsPerDay: [3, 5], nightBreaks: [0, 1],
+    },
+    {
+      untilWeeks: 52, sleepHours: [14, 16], awake: { amber: 120, red: 180 },
+      peesPerDay: [5, 7], poopsPerDay: [1, 3], napsPerDay: [2, 4], nightBreaks: [0, 1],
+    },
+    {
+      untilWeeks: null, sleepHours: [12, 14], awake: { amber: 180, red: 240 },
+      peesPerDay: [4, 6], poopsPerDay: [1, 3], napsPerDay: [1, 3], nightBreaks: [0, 0],
+    },
   ],
   exerciseMinPerMonthOfAge: 5, // length of one walk or play session
 
@@ -49,6 +63,7 @@ window.GOOSE_CONFIG = {
 
   // Accident-free days that count as house-trained. A whole number of weeks.
   houseTrainedDays: 21,
+  accidentNote: "Most puppies aren't reliable until 4–6 months.",
 
   // One-tap choices in the logging sheet.
   mealAmounts: ['1/4 cup', '1/2 cup', '3/4 cup', '1 cup'],
