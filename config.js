@@ -18,6 +18,7 @@ window.GOOSE_CONFIG = {
     walk: { label: 'Walk', emoji: '🦮' },
     play: { label: 'Play', emoji: '🎾' },
     training: { label: 'Training', emoji: '🎓' },
+    social: { label: 'Socialize', emoji: '🐾' },
     weight: { label: 'Weight', emoji: '⚖️' },
   },
 
@@ -68,7 +69,9 @@ window.GOOSE_CONFIG = {
   // One-tap choices in the logging sheet.
   mealAmounts: ['1/4 cup', '1/2 cup', '3/4 cup', '1 cup'],
   durations: [5, 10, 15, 30],
-  skills: ['Sit', 'Name', 'Come', 'Leave it', 'Crate', 'Leash'],
+  skills: ['Sit', 'Name', 'Come', 'Leave it', 'Stay', 'Crate', 'Leash'],
+  socialKinds: ['New person', 'Dog', 'Kids', 'Sound', 'Place', 'Surface', 'Handling', 'Car'],
+  socialWindowWeeks: 16, // new things are easiest to accept before about this age
 
   // How many days of history the phone downloads (weights and accidents are
   // always all-time). 28 = four whole weeks, for week-over-week trends.

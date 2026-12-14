@@ -510,6 +510,7 @@
     const activity = () => {
       const today = list.filter((e) => ACTIVITY.includes(e.type) && isSameDay(timeOf(e), now));
       const minutes = today.reduce((sum, e) => sum + (Number(e.duration_min) || 0), 0);
+      const met = list.filter((e) => e.type === 'social' && isSameDay(timeOf(e), now)).length;
       const each = Math.floor(ageMonths() * CONFIG.exerciseMinPerMonthOfAge);
       return card({
         kind: 'activity',
@@ -519,6 +520,7 @@
           `${today.length} ${today.length === 1 ? 'session' : 'sessions'}`,
           `guide ~${each} min each at ${ageWeeks()} wks`,
         ],
+        extra: met > 0 && h('span', { class: 'card-sub' }, `🐾 ${met} new today`),
       });
     };
 
@@ -637,7 +639,7 @@
     potty: POTTY,
     sleep: ['sleep_start', 'wake'],
     food: ['meal'],
-    activity: ACTIVITY,
+    activity: [...ACTIVITY, 'social'],
   };
   const HISTORY_CHIPS = [['all', 'All'], ['potty', 'Potty'], ['sleep', 'Sleep'], ['food', 'Food'], ['activity', 'Activity']];
   const DAYS_PER_PAGE = 7;
@@ -847,6 +849,35 @@
   const eventsOn = (ctx, day) => ctx.byDay.get(day) || [];
   const dayLabel = (day) => shortDate(day);
   const gapsBetween = (times) => times.slice(1).map((t, i) => t - times[i]);
+
+  // How often each detail was logged, ignoring case, most frequent first.
+  function tally(events) {
+    const counts = new Map();
+    for (const event of events) {
+      const name = detailOf(event).trim() || 'Other';
+      const key = name.toLowerCase();
+      counts.set(key, { name: counts.get(key)?.name || name, n: (counts.get(key)?.n || 0) + 1 });
+    }
+    return [...counts.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  }
+
+  const tallyList = (items) => h('ul', { class: 'skill-list' }, items.map((s) => h('li', null, `${s.name} × ${s.n}`)));
+
+  // Events of one type in the last 7 days, today included.
+  const thisWeek = (ctx, type) => ctx.events.filter((e) => e.type === type && timeOf(e) >= addDays(ctx.today, 1 - RECENT_DAYS));
+
+  // The window closing depends only on his age, so it shows before there's anything logged.
+  function socialWindow() {
+    const left = CONFIG.socialWindowWeeks * 7 - ageDays();
+    return left > 0 ? { weeksLeft: Math.max(1, Math.round(left / 7)) } : null;
+  }
+
+  function socialStats(ctx) {
+    const events = thisWeek(ctx, 'social');
+    const done = tally(events);
+    const have = new Set(done.map((s) => s.name.toLowerCase()));
+    return { total: events.length, done, missing: CONFIG.socialKinds.filter((k) => !have.has(k.toLowerCase())) };
+  }
 
   // --- charts: a few small hand-rolled SVG helpers, no library ---
 
@@ -1272,15 +1303,7 @@
       .map((e) => Number(e.duration_min));
 
     // Training sessions per skill over the last 7 days, most practised first.
-    const skills = new Map();
-    for (const day of ctx.recent) {
-      for (const e of eventsOn(ctx, day).filter((x) => x.type === 'training')) {
-        const name = detailOf(e).trim() || 'Other';
-        const key = name.toLowerCase();
-        skills.set(key, { name: skills.get(key)?.name || name, n: (skills.get(key)?.n || 0) + 1 });
-      }
-    }
-    const ranked = [...skills.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+    const ranked = tally(ctx.recent.flatMap((day) => eventsOn(ctx, day)).filter((e) => e.type === 'training'));
 
     return [
       lead(`About ${Math.round(median(recentMinutes))} min a day of walks, play and training.`),
@@ -1293,7 +1316,18 @@
         label: `Active minutes per day, last 14 days: ${describeValues(minutes, (v) => `${Math.round(v)} min`)}.`,
       }),
       ranked.length > 0 && chartTitle('Training this week'),
-      ranked.length > 0 && h('ul', { class: 'skill-list' }, ranked.map((s) => h('li', null, `${s.name} × ${s.n}`))),
+      ranked.length > 0 && tallyList(ranked),
+    ];
+  }
+
+  function socialBlock(ctx) {
+    const { total, done, missing } = socialStats(ctx);
+    const open = socialWindow();
+    return [
+      lead(total ? `${count(total, 'new experience')} in the last 7 days.` : 'Nothing new logged in the last 7 days.'),
+      done.length > 0 && tallyList(done),
+      missing.length > 0 && sub(`Not yet this week: ${andList(missing)}.`),
+      open && sub(`Window closes around ${CONFIG.socialWindowWeeks} wks: about ${count(open.weeksLeft, 'week')} left.`),
     ];
   }
 
@@ -1306,10 +1340,12 @@
     ['Accidents', accidentsBlock],
     ['Meals', mealsBlock],
     ['Activity and training', activityBlock],
+    // anytime: a count and a deadline, so it doesn't wait for days of logging.
+    ['Socialization', socialBlock, { anytime: true }],
   ];
 
-  function trendBlock(title, ctx, build) {
-    const body = ctx.missing > 0
+  function trendBlock(ctx, [title, build, { anytime = false } = {}]) {
+    const body = ctx.missing > 0 && !anytime
       ? [h('p', { class: 'empty' }, `Needs ${count(ctx.missing, 'more day')} of logging`)]
       : build(ctx);
     return h('section', null,
@@ -1387,7 +1423,7 @@
 
     renderWeight(list, now);
     const ctx = trendContext(list, sessions, now);
-    mount($('trends'), BLOCKS.map(([title, build]) => trendBlock(title, ctx, build)));
+    mount($('trends'), BLOCKS.map((block) => trendBlock(ctx, block)));
   }
 
   function renderStatus() {
@@ -1570,6 +1606,11 @@
     if (draft.type === 'training') {
       body.push(inputWithChips('Skill', CONFIG.skills, 'detail',
         { type: 'text', placeholder: 'Other skill' }, (o) => o));
+    }
+
+    if (draft.type === 'social') {
+      body.push(inputWithChips('What', CONFIG.socialKinds, 'detail',
+        { type: 'text', placeholder: 'Something else' }, (o) => o));
     }
 
     if (ACTIVITY.includes(draft.type)) {
