@@ -171,6 +171,7 @@ button.card {
 /* ---------- sleep battery ---------- */
 
 .battery {
+  position: relative;
   display: block;
   height: 16px;
   margin: 10px 0 4px;
@@ -183,6 +184,7 @@ button.card {
 .battery-fill.amber { background: var(--amber-line); }
 .battery-fill.red { background: var(--red-line); }
 .battery-text { display: block; font-size: 14px; font-variant-numeric: tabular-nums; }
+.battery-tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--surface); }
 
 /* ---------- reminder banner ---------- */
 

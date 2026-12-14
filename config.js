@@ -47,6 +47,9 @@ window.GOOSE_CONFIG = {
 
   mealsPerDay: 3,
 
+  // Accident-free days that count as house-trained. A whole number of weeks.
+  houseTrainedDays: 21,
+
   // One-tap choices in the logging sheet.
   mealAmounts: ['1/4 cup', '1/2 cup', '3/4 cup', '1 cup'],
   durations: [5, 10, 15, 30],

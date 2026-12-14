@@ -294,6 +294,21 @@
     }, 0);
   }
 
+  // ---------- house training ----------
+
+  // The run since the last pee or poop inside, and the longest run between two of them.
+  // `list` is newest first, and holds every accident ever logged.
+  function accidentStreak(list, now) {
+    const times = list.filter(isAccident).map(timeOf);
+    // Nothing inside yet: count from the first entry. Weigh-ins can be from before he came home.
+    const logged = list.filter((e) => e.type !== 'weight').map(timeOf);
+    const since = times.length ? times[0] : logged.length ? Math.min(...logged) : null;
+    return {
+      run: since === null ? null : Math.max(0, now - since),
+      best: Math.max(0, ...gapsBetween(times.slice().reverse())),
+    };
+  }
+
   // ---------- DOM helpers ----------
 
   // Text always goes in as text nodes, so nothing typed into the Sheet can run as HTML.
@@ -411,6 +426,30 @@
     ];
   }
 
+  // Progress toward house-trained, with a tick at each week.
+  function houseTraining(run, best) {
+    const goal = CONFIG.houseTrainedDays;
+    const done = run >= goal * DAY_MS;
+
+    const fill = h('span', { class: `battery-fill ${done ? 'good' : ''}` });
+    fill.style.width = `${Math.min(100, (run / (goal * DAY_MS)) * 100).toFixed(1)}%`;
+    const ticks = [];
+    for (let day = 7; day < goal; day += 7) {
+      const tick = h('span', { class: 'battery-tick' });
+      tick.style.left = `${((day / goal) * 100).toFixed(1)}%`;
+      ticks.push(tick);
+    }
+
+    return [
+      h('span', { class: 'battery', 'aria-hidden': 'true' }, fill, ticks),
+      h('span', { class: 'battery-text' }, done
+        ? h('strong', null, `${goal / 7} weeks accident-free: house-trained 🎉`)
+        : [h('strong', null, `Day ${Math.floor(run / DAY_MS) + 1} of ${goal}`), ' toward house-trained']),
+      best > run && h('span', { class: 'card-sub' },
+        `Best streak ${best >= DAY_MS ? `${Math.floor(best / DAY_MS)}d` : duration(best)}`),
+    ];
+  }
+
   function renderCards(list, sessions) {
     const now = Date.now();
     const latest = (types) => list.find((e) => types.includes(e.type));
@@ -433,20 +472,20 @@
 
     // Counts up from the last pee or poop inside. No warning colours: a big number is good news.
     const accidentFree = () => {
-      const label = '🏠 Accident-free';
       const last = list.find(isAccident);
-      if (!last) {
-        return card({ kind: 'accident', label, value: 'No accidents yet 🎉', sub: ['Nothing logged inside'], wide: true });
-      }
+      const { run, best } = accidentStreak(list, now);
       return card({
         kind: 'accident',
-        label,
-        value: duration(now - timeOf(last)),
-        sub: [
-          h('span', { class: 'accident' }, `⚠ ${typeInfo(last.type).label} inside`),
-          clockOrDate(timeOf(last)),
-          last.who,
-        ],
+        label: '🏠 Accident-free',
+        value: last ? duration(run) : 'No accidents yet 🎉',
+        sub: last
+          ? [
+            h('span', { class: 'accident' }, `⚠ ${typeInfo(last.type).label} inside`),
+            clockOrDate(timeOf(last)),
+            last.who,
+          ]
+          : ['Nothing logged inside'],
+        extra: run !== null && houseTraining(run, best),
         wide: true,
       });
     };
