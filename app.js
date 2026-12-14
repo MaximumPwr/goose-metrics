@@ -223,6 +223,9 @@
   const ageWeeks = () => Math.floor(ageDays() / 7);
   const ageMonths = () => ageDays() / (365.25 / 12);
   const guide = () => CONFIG.ageGuide.find((row) => row.untilWeeks === null || ageWeeks() < row.untilWeeks);
+  // Roughly how long a puppy can hold it: his age in months plus one, to the nearest half hour.
+  const holdHours = () => Math.round((ageMonths() + 1) * 2) / 2;
+  const stage = () => CONFIG.stages.find((row) => row.untilWeeks === null || ageWeeks() < row.untilWeeks);
 
   // ---------- sleep ----------
 
@@ -292,6 +295,21 @@
         (sum, at) => sum + overlap(at, Math.min(at + CONFIG.nightBreakMin * MIN_MS, end)), 0);
       return total + overlap(session.start, end) - awake;
     }, 0);
+  }
+
+  // ---------- house training ----------
+
+  // The run since the last pee or poop inside, and the longest run between two of them.
+  // `list` is newest first, and holds every accident ever logged.
+  function accidentStreak(list, now) {
+    const times = list.filter(isAccident).map(timeOf);
+    // Nothing inside yet: count from the first entry. Weigh-ins can be from before he came home.
+    const logged = list.filter((e) => e.type !== 'weight').map(timeOf);
+    const since = times.length ? times[0] : logged.length ? Math.min(...logged) : null;
+    return {
+      run: since === null ? null : Math.max(0, now - since),
+      best: Math.max(0, ...gapsBetween(times.slice().reverse())),
+    };
   }
 
   // ---------- DOM helpers ----------
@@ -411,6 +429,30 @@
     ];
   }
 
+  // Progress toward house-trained, with a tick at each week.
+  function houseTraining(run, best) {
+    const goal = CONFIG.houseTrainedDays;
+    const done = run >= goal * DAY_MS;
+
+    const fill = h('span', { class: `battery-fill ${done ? 'good' : ''}` });
+    fill.style.width = `${Math.min(100, (run / (goal * DAY_MS)) * 100).toFixed(1)}%`;
+    const ticks = [];
+    for (let day = 7; day < goal; day += 7) {
+      const tick = h('span', { class: 'battery-tick' });
+      tick.style.left = `${((day / goal) * 100).toFixed(1)}%`;
+      ticks.push(tick);
+    }
+
+    return [
+      h('span', { class: 'battery', 'aria-hidden': 'true' }, fill, ticks),
+      h('span', { class: 'battery-text' }, done
+        ? h('strong', null, `${goal / 7} weeks accident-free: house-trained 🎉`)
+        : [h('strong', null, `Day ${Math.floor(run / DAY_MS) + 1} of ${goal}`), ' toward house-trained']),
+      best > run && h('span', { class: 'card-sub' },
+        `Best streak ${best >= DAY_MS ? `${Math.floor(best / DAY_MS)}d` : duration(best)}`),
+    ];
+  }
+
   function renderCards(list, sessions) {
     const now = Date.now();
     const latest = (types) => list.find((e) => types.includes(e.type));
@@ -433,20 +475,20 @@
 
     // Counts up from the last pee or poop inside. No warning colours: a big number is good news.
     const accidentFree = () => {
-      const label = '🏠 Accident-free';
       const last = list.find(isAccident);
-      if (!last) {
-        return card({ kind: 'accident', label, value: 'No accidents yet 🎉', sub: ['Nothing logged inside'], wide: true });
-      }
+      const { run, best } = accidentStreak(list, now);
       return card({
         kind: 'accident',
-        label,
-        value: duration(now - timeOf(last)),
-        sub: [
-          h('span', { class: 'accident' }, `⚠ ${typeInfo(last.type).label} inside`),
-          clockOrDate(timeOf(last)),
-          last.who,
-        ],
+        label: '🏠 Accident-free',
+        value: last ? duration(run) : 'No accidents yet 🎉',
+        sub: last
+          ? [
+            h('span', { class: 'accident' }, `⚠ ${typeInfo(last.type).label} inside`),
+            clockOrDate(timeOf(last)),
+            last.who,
+          ]
+          : ['Nothing logged inside'],
+        extra: run !== null && houseTraining(run, best),
         wide: true,
       });
     };
@@ -470,6 +512,7 @@
     const activity = () => {
       const today = list.filter((e) => ACTIVITY.includes(e.type) && isSameDay(timeOf(e), now));
       const minutes = today.reduce((sum, e) => sum + (Number(e.duration_min) || 0), 0);
+      const met = list.filter((e) => e.type === 'social' && isSameDay(timeOf(e), now)).length;
       const each = Math.floor(ageMonths() * CONFIG.exerciseMinPerMonthOfAge);
       return card({
         kind: 'activity',
@@ -479,6 +522,7 @@
           `${today.length} ${today.length === 1 ? 'session' : 'sessions'}`,
           `guide ~${each} min each at ${ageWeeks()} wks`,
         ],
+        extra: met > 0 && h('span', { class: 'card-sub' }, `🐾 ${met} new today`),
       });
     };
 
@@ -513,10 +557,9 @@
   function renderNudge(sessions) {
     const now = Date.now();
     const night = sessions.filter((s) => s.overnight).pop();
-    const holdHours = ageMonths() + 1; // roughly how long a puppy can hold it
     const missing = night && night.end !== null
       && isSameDay(night.end, now) && new Date(now).getHours() < 12
-      && night.end - night.start > holdHours * HOUR_MS
+      && night.end - night.start > holdHours() * HOUR_MS
       && !night.nightBreaks.length
       && store.get('noNightBreaks', null) !== night.startEvent.id;
     if (!missing) return mount($('nudge'));
@@ -528,7 +571,7 @@
 
     mount($('nudge'), h('div', { class: 'nudge' },
       h('strong', null, 'No night potty breaks logged'),
-      h('p', null, `${duration(night.end - night.start)} ${where}, he can usually hold ~${Math.round(holdHours * 2) / 2}h`),
+      h('p', null, `${duration(night.end - night.start)} ${where}, he can usually hold ~${holdHours()}h`),
       // mount() only swaps nodes when the HTML differs, so what the taps use is in data- attributes too.
       h('div', { class: 'nudge-actions' },
         h('button', {
@@ -598,7 +641,7 @@
     potty: POTTY,
     sleep: ['sleep_start', 'wake'],
     food: ['meal'],
-    activity: ACTIVITY,
+    activity: [...ACTIVITY, 'social'],
   };
   const HISTORY_CHIPS = [['all', 'All'], ['potty', 'Potty'], ['sleep', 'Sleep'], ['food', 'Food'], ['activity', 'Activity']];
   const DAYS_PER_PAGE = 7;
@@ -779,6 +822,7 @@
   const tidy = (n) => String(Number(n.toFixed(1)));
   const percent = (part, whole) => `${Math.round((part / whole) * 100)}%`;
   const andList = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
+  const shortDuration = (ms) => duration(ms).replace(/ 0m$/, '');
 
   // Everything a block needs, worked out once per draw.
   function trendContext(list, sessions, now) {
@@ -807,6 +851,35 @@
   const eventsOn = (ctx, day) => ctx.byDay.get(day) || [];
   const dayLabel = (day) => shortDate(day);
   const gapsBetween = (times) => times.slice(1).map((t, i) => t - times[i]);
+
+  // How often each detail was logged, ignoring case, most frequent first.
+  function tally(events) {
+    const counts = new Map();
+    for (const event of events) {
+      const name = detailOf(event).trim() || 'Other';
+      const key = name.toLowerCase();
+      counts.set(key, { name: counts.get(key)?.name || name, n: (counts.get(key)?.n || 0) + 1 });
+    }
+    return [...counts.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  }
+
+  const tallyList = (items) => h('ul', { class: 'skill-list' }, items.map((s) => h('li', null, `${s.name} × ${s.n}`)));
+
+  // Events of one type in the last 7 days, today included.
+  const thisWeek = (ctx, type) => ctx.events.filter((e) => e.type === type && timeOf(e) >= addDays(ctx.today, 1 - RECENT_DAYS));
+
+  // The window closing depends only on his age, so it shows before there's anything logged.
+  function socialWindow() {
+    const left = CONFIG.socialWindowWeeks * 7 - ageDays();
+    return left > 0 ? { weeksLeft: Math.max(1, Math.round(left / 7)) } : null;
+  }
+
+  function socialStats(ctx) {
+    const events = thisWeek(ctx, 'social');
+    const done = tally(events);
+    const have = new Set(done.map((s) => s.name.toLowerCase()));
+    return { total: events.length, done, missing: CONFIG.socialKinds.filter((k) => !have.has(k.toLowerCase())) };
+  }
 
   // --- charts: a few small hand-rolled SVG helpers, no library ---
 
@@ -860,8 +933,7 @@
 
   // How often something happens at each hour of the day.
   function hourHistogram(times, { tone = '', what }) {
-    const counts = Array(24).fill(0);
-    times.forEach((ms) => { counts[new Date(ms).getHours()] += 1; });
+    const counts = hourCounts(times);
     const peak = counts.indexOf(Math.max(...counts));
     const label = times.length
       ? `${what}. Busiest hour is ${hourLabel(peak)}, with ${count(counts[peak], 'time')} out of ${times.length}.`
@@ -942,11 +1014,58 @@
     return svg;
   }
 
+  // --- numbers that a block and the suggestions both use ---
+
+  const daytimeNaps = (ctx) => ctx.sessions.filter((s) => !s.overnight && s.end !== null && inDays(s.start, ctx.recent));
+
+  // Awake window: end of one sleep to the start of the next, both in the daytime.
+  function awakeWindows(ctx) {
+    const windows = [];
+    ctx.sessions.forEach((session, i) => {
+      const next = ctx.sessions[i + 1];
+      if (!next || session.end === null || !inDays(session.end, ctx.recent)) return;
+      if (isNightHour(session.end) || isNightHour(next.start)) return;
+      const gap = next.start - session.end;
+      if (gap > 0 && gap <= MAX_GAP_MS) windows.push(gap);
+    });
+    return windows;
+  }
+
+  const recentNights = (ctx) => ctx.sessions
+    .filter((s) => s.overnight && s.end !== null && s.end >= ctx.recent[0] && s.end <= ctx.now);
+
+  // Hours asleep on each of the 28 days, null where the day wasn't logged.
+  const sleepPerDay = (ctx) => ctx.days.map((d) => (ctx.logged.has(d)
+    ? sleptBetween(ctx.sessions, d, addDays(d, 1)) / HOUR_MS : null));
+
+  // How long since his last outside pee, at the moment of each accident.
+  const sinceOutsidePee = (ctx, accidents) => accidents.map((a) => {
+    const before = ctx.list.find((e) => e.type === 'pee' && !isAccident(e) && timeOf(e) < timeOf(a));
+    return before ? timeOf(a) - timeOf(before) : null;
+  }).filter((gap) => gap !== null && gap <= MAX_GAP_MS);
+
+  const hourCounts = (times) => {
+    const counts = Array(24).fill(0);
+    times.forEach((ms) => { counts[new Date(ms).getHours()] += 1; });
+    return counts;
+  };
+
   // --- the blocks. Each returns the nodes that go inside its panel. ---
 
   const lead = (text) => h('p', { class: 'trend-lead' }, text);
   const sub = (text) => h('p', { class: 'trend-sub' }, text);
   const chartTitle = (text) => h('p', { class: 'chart-title' }, text);
+
+  // A number against what's typical at his age. low = null means "up to high".
+  function baseline(value, [low, high], what, format = tidy) {
+    const at = Math.round(value * 10) / 10; // judge what's on screen, so "12" is never "above 12"
+    // \u00a0 keeps each arrow on the same line as its word.
+    const verdict = low !== null && at < low ? '↓\u00a0below' : at > high ? '↑\u00a0above' : 'in\u00a0range';
+    const range = low === null ? `up to ${format(high)}`
+      : low === high ? format(low)
+      : `${format(low)}–${format(high)}`;
+    return h('p', { class: 'trend-baseline' }, `Typical at ${ageWeeks()} wks: ${range} ${what} · ${verdict}`);
+  }
 
   function timelineBlock(ctx) {
     return [
@@ -962,7 +1081,7 @@
   }
 
   function napsBlock(ctx) {
-    const naps = ctx.sessions.filter((s) => !s.overnight && s.end !== null && inDays(s.start, ctx.recent));
+    const naps = daytimeNaps(ctx);
     if (naps.length < MIN_SAMPLES) return [sub('Not enough naps logged this week to show a pattern.')];
 
     const loggedDays = loggedIn(ctx, ctx.recent);
@@ -970,31 +1089,25 @@
     const typical = median(naps.map((s) => s.end - s.start));
     const longest = Math.max(...naps.map((s) => s.end - s.start));
 
-    // Awake window: end of one sleep to the start of the next, both in the daytime.
-    const awake = [];
-    ctx.sessions.forEach((session, i) => {
-      const next = ctx.sessions[i + 1];
-      if (!next || session.end === null || !inDays(session.end, ctx.recent)) return;
-      if (isNightHour(session.end) || isNightHour(next.start)) return;
-      const gap = next.start - session.end;
-      if (gap > 0 && gap <= MAX_GAP_MS) awake.push(gap);
-    });
+    const awake = awakeWindows(ctx);
     const readyAfter = awake.length >= MIN_SAMPLES ? median(awake) : null;
 
     const starts = ctx.sessions
       .filter((s) => !s.overnight && inDays(s.start, ctx.fortnight)).map((s) => s.start);
+    const { amber, red } = guide().awake;
     return [
       lead(`About ${tidy(perDay)} naps a day, usually ${duration(typical)} long.`),
+      baseline(perDay, guide().napsPerDay, 'a day'),
       readyAfter !== null && lead(`Usually ready for a nap after about ${duration(readyAfter)} awake.`),
-      sub(`Longest nap this week: ${duration(longest)}.${readyAfter !== null
-        ? ` Guide at ${ageWeeks()} wks: a nap after about ${duration(guide().awake.amber * MIN_MS)} awake.` : ''}`),
+      readyAfter !== null && baseline(readyAfter, [amber * MIN_MS, red * MIN_MS], 'awake', shortDuration),
+      sub(`Longest nap this week: ${duration(longest)}.`),
       chartTitle('When he naps (last 14 days)'),
       hourHistogram(starts, { tone: 'sleep', what: 'Nap start times over the last 14 days' }),
     ];
   }
 
   function nightsBlock(ctx) {
-    const nights = ctx.sessions.filter((s) => s.overnight && s.end !== null && s.end >= ctx.recent[0] && s.end <= ctx.now);
+    const nights = recentNights(ctx);
     if (nights.length < MIN_SAMPLES) return [sub('Not enough nights logged this week to show a pattern.')];
 
     const longest = (s) => Math.max(...gapsBetween([s.start, ...s.nightBreaks, s.end]));
@@ -1005,10 +1118,14 @@
     const last14 = ctx.sessions
       .filter((s) => s.overnight && s.end !== null && s.end >= ctx.fortnight[0] && s.end <= ctx.now).slice(-14);
     const hours = last14.map((s) => longest(s) / HOUR_MS);
+    const stretch = median(nights.map(longest));
+    const hold = holdHours() * HOUR_MS;
     return [
       lead(`Usually asleep around ${clockOfNoonMinutes(bed)} and up around ${clockOfNoonMinutes(up)}.`),
-      lead(`Longest stretch without a break: usually ${duration(median(nights.map(longest)))}.`),
+      lead(`Longest stretch without a break: usually ${duration(stretch)}.`),
+      baseline(stretch, [hold - HOUR_MS / 2, hold + HOUR_MS / 2], 'at a stretch', shortDuration),
       sub(`${tidy(breaks)} potty ${breaks === 1 ? 'break' : 'breaks'} a night on average.`),
+      baseline(breaks, guide().nightBreaks, 'breaks a night'),
       chartTitle('Longest stretch each night (hours)'),
       bars(hours, {
         tone: 'sleep',
@@ -1020,13 +1137,12 @@
 
   function totalSleepBlock(ctx) {
     const [low, high] = guide().sleepHours;
-    const perDay = ctx.days.map((d) => (ctx.logged.has(d)
-      ? sleptBetween(ctx.sessions, d, addDays(d, 1)) / HOUR_MS : null));
+    const perDay = sleepPerDay(ctx);
     const week = perDay.slice(-RECENT_DAYS).filter((v) => v !== null);
     const average = mean(week);
     return [
       lead(`Averaging ${duration(average * HOUR_MS)} a day over the last week.`),
-      sub(`Guide for ${ageWeeks()} weeks: ${low}–${high}h a day (shaded).`),
+      baseline(average, [low, high], 'hours a day (shaded)'),
       bars(perDay, {
         tone: 'sleep',
         band: [low, high],
@@ -1059,6 +1175,18 @@
     return { total, lags };
   }
 
+  // Did he pee soon after waking or playing, and poop after eating?
+  function pottyFollowUps(ctx) {
+    const wakings = ctx.sessions.filter((s) => s.end !== null).map((s) => ({ at: s.end, endEvent: s.endEvent }));
+    const meals = ctx.events.filter((e) => e.type === 'meal').map((e) => ({ at: timeOf(e) }));
+    const active = ctx.events.filter((e) => ACTIVITY.includes(e.type)).map((e) => ({ at: timeOf(e) }));
+    return {
+      afterWaking: followUps(ctx, wakings, ['pee'], 30 * MIN_MS, true),
+      afterMeal: followUps(ctx, meals, ['poop'], 90 * MIN_MS),
+      afterActive: followUps(ctx, active, ['pee'], 30 * MIN_MS),
+    };
+  }
+
   function pottyBlock(ctx) {
     const weeks = [3, 2, 1, 0]; // weeks ago; 0 = the last 7 days
     const weekDays = (w) => ctx.days.slice(TREND_DAYS - RECENT_DAYS * (w + 1), TREND_DAYS - RECENT_DAYS * w);
@@ -1083,12 +1211,7 @@
       gaps.push(b - a);
     });
 
-    const wakings = ctx.sessions.filter((s) => s.end !== null).map((s) => ({ at: s.end, endEvent: s.endEvent }));
-    const meals = ctx.events.filter((e) => e.type === 'meal').map((e) => ({ at: timeOf(e) }));
-    const active = ctx.events.filter((e) => ACTIVITY.includes(e.type)).map((e) => ({ at: timeOf(e) }));
-    const afterWaking = followUps(ctx, wakings, ['pee'], 30 * MIN_MS, true);
-    const afterMeal = followUps(ctx, meals, ['poop'], 90 * MIN_MS);
-    const afterActive = followUps(ctx, active, ['pee'], 30 * MIN_MS);
+    const { afterWaking, afterMeal, afterActive } = pottyFollowUps(ctx);
 
     const lines = [];
     if (afterWaking.total >= MIN_SAMPLES + 2) {
@@ -1104,7 +1227,11 @@
     const poopTimes = ctx.events.filter((e) => e.type === 'poop' && inDays(timeOf(e), ctx.fortnight)).map(timeOf);
     return [
       lead(`About ${tidy(pees[3])} pees and ${tidy(poops[3])} poops a day over the last week.`),
+      baseline(pees[3], guide().peesPerDay, 'pees a day'),
+      baseline(poops[3], guide().poopsPerDay, 'poops a day'),
       gaps.length >= MIN_SAMPLES && lead(`Usually about ${duration(median(gaps))} between pees in the daytime.`),
+      gaps.length >= MIN_SAMPLES
+        && baseline(median(gaps), [null, holdHours() * HOUR_MS], 'between pees', shortDuration),
       ...lines.map(sub),
       chartTitle('Pees per day, by week'),
       bars(pees, {
@@ -1134,16 +1261,13 @@
     const potty = ctx.events.filter((e) => POTTY.includes(e.type) && inDays(timeOf(e), ctx.recent));
     const inside = potty.filter(isAccident).length;
 
-    // How long since his last outside pee, at the moment of each accident.
-    const sinceOutside = accidents.map((a) => {
-      const before = ctx.list.find((e) => e.type === 'pee' && !isAccident(e) && timeOf(e) < timeOf(a));
-      return before ? timeOf(a) - timeOf(before) : null;
-    }).filter((gap) => gap !== null && gap <= MAX_GAP_MS);
+    const sinceOutside = sinceOutsidePee(ctx, accidents);
 
     return [
       lead(`${count(perWeek[3], 'accident')} this week, ${perWeek[2]} last week.`),
       potty.length >= MIN_SAMPLES && sub(`Inside ${percent(inside, potty.length)} of potty trips over the last week.`),
       sinceOutside.length >= MIN_SAMPLES && sub(`Accidents happen about ${duration(median(sinceOutside))} after his last outside pee.`),
+      h('p', { class: 'trend-baseline' }, CONFIG.accidentNote),
       chartTitle('Accidents per week'),
       bars(perWeek, {
         tone: 'accident', labels,
@@ -1205,29 +1329,142 @@
       : null));
     const recentMinutes = minutes.slice(-RECENT_DAYS).filter((v) => v !== null);
     const each = Math.floor(ageMonths() * CONFIG.exerciseMinPerMonthOfAge);
+    // The guide is for one walk or play session; training is brain work, so it's left out.
+    const lengths = ctx.recent.flatMap((day) => eventsOn(ctx, day))
+      .filter((e) => (e.type === 'walk' || e.type === 'play') && Number(e.duration_min) > 0)
+      .map((e) => Number(e.duration_min));
 
     // Training sessions per skill over the last 7 days, most practised first.
-    const skills = new Map();
-    for (const day of ctx.recent) {
-      for (const e of eventsOn(ctx, day).filter((x) => x.type === 'training')) {
-        const name = detailOf(e).trim() || 'Other';
-        const key = name.toLowerCase();
-        skills.set(key, { name: skills.get(key)?.name || name, n: (skills.get(key)?.n || 0) + 1 });
-      }
-    }
-    const ranked = [...skills.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+    const ranked = tally(ctx.recent.flatMap((day) => eventsOn(ctx, day)).filter((e) => e.type === 'training'));
 
     return [
       lead(`About ${Math.round(median(recentMinutes))} min a day of walks, play and training.`),
-      sub(`Guide: about ${each} min per session at ${ageWeeks()} wks.`),
+      lengths.length >= MIN_SAMPLES
+        ? baseline(median(lengths), [null, each], 'per walk or play', (v) => `${Math.round(v)} min`)
+        : sub(`Guide: about ${each} min per session at ${ageWeeks()} wks.`),
       chartTitle('Minutes per day (last 14 days)'),
       bars(minutes, {
         tone: '', labels: ctx.fortnight.map(dayLabel),
         label: `Active minutes per day, last 14 days: ${describeValues(minutes, (v) => `${Math.round(v)} min`)}.`,
       }),
       ranked.length > 0 && chartTitle('Training this week'),
-      ranked.length > 0 && h('ul', { class: 'skill-list' }, ranked.map((s) => h('li', null, `${s.name} × ${s.n}`))),
+      ranked.length > 0 && tallyList(ranked),
     ];
+  }
+
+  function socialBlock(ctx) {
+    const { total, done, missing } = socialStats(ctx);
+    const open = socialWindow();
+    return [
+      lead(total ? `${count(total, 'new experience')} in the last 7 days.` : 'Nothing new logged in the last 7 days.'),
+      done.length > 0 && tallyList(done),
+      missing.length > 0 && sub(`Not yet this week: ${andList(missing)}.`),
+      open && sub(`Window closes around ${CONFIG.socialWindowWeeks} wks: about ${count(open.weeksLeft, 'week')} left.`),
+    ];
+  }
+
+  // --- suggestions ---
+
+  const MIN_FOLLOW_UPS = MIN_SAMPLES + 2; // the same bar the Potty block sets for its percentages
+
+  // What to do next, from the log and his age. Nothing until there are enough days
+  // logged, and each rule wants its own examples too. Lowest rank matters most.
+  // `block` is the Trends heading the tip also appears under.
+  function suggestions(ctx) {
+    if (ctx.missing > 0) return [];
+    const tips = [];
+    const tip = (rank, block, text) => tips.push({ rank, block, text });
+    const { amber, red } = guide().awake;
+
+    const days = Math.floor((accidentStreak(ctx.list, ctx.now).run ?? 0) / DAY_MS);
+    const trained = days >= CONFIG.houseTrainedDays; // then old accidents have nothing left to teach
+    if (days > 0 && days % 7 === 0 && days < CONFIG.houseTrainedDays) {
+      tip(1, 'Accidents', `${count(days / 7, 'week')} accident-free! `
+        + `${count((CONFIG.houseTrainedDays - days) / 7, 'more week')} to go.`);
+    }
+
+    const accidents = trained ? [] : ctx.events.filter(isAccident);
+    const since = sinceOutsidePee(ctx, accidents);
+    if (since.length >= MIN_SAMPLES && median(since) >= 45 * MIN_MS) {
+      const every = Math.round((median(since) - 15 * MIN_MS) / (5 * MIN_MS)) * 5 * MIN_MS;
+      tip(2, 'Accidents', `Take him out every ~${shortDuration(every)}: `
+        + `accidents tend to come ${shortDuration(median(since))} after an outside pee.`);
+    }
+
+    const { missing } = socialStats(ctx);
+    if (socialWindow() && missing.length) {
+      const kind = missing[ageDays() % missing.length]; // a different one each day
+      tip(3, 'Socialization', CONFIG.socialIdeas[kind] || `Nothing under ${kind} this week: give it a try.`);
+    }
+
+    const hours = hourCounts(accidents.map(timeOf));
+    const peak = hours.indexOf(Math.max(...hours));
+    if (hours[peak] >= MIN_SAMPLES && hours[peak] >= accidents.length / 4) {
+      tip(4, 'Accidents', `Accidents bunch up around ${hourLabel(peak)}: add a trip out just before.`);
+    }
+
+    const { afterWaking, afterMeal } = pottyFollowUps(ctx);
+    if (afterWaking.total >= MIN_FOLLOW_UPS && afterWaking.lags.length / afterWaking.total < 0.8) {
+      tip(5, 'Potty', 'Take him straight out after every nap.');
+    }
+    if (afterMeal.total >= MIN_FOLLOW_UPS && afterMeal.lags.length >= MIN_FOLLOW_UPS) {
+      const head = Math.round((median(afterMeal.lags) / MIN_MS - 5) / 5) * 5 * MIN_MS;
+      tip(6, 'Potty', head > 0 ? `Head out about ${shortDuration(head)} after meals.` : 'Head out right after meals.');
+    }
+
+    // Without logged naps, "not enough sleep" would only mean "not logged".
+    const slept = sleepPerDay(ctx).slice(-RECENT_DAYS).filter((v) => v !== null);
+    if (daytimeNaps(ctx).length >= MIN_SAMPLES && mean(slept) < guide().sleepHours[0]) {
+      tip(7, 'Total sleep', `Less sleep than usual for his age: try a crate nap after ~${shortDuration(amber * MIN_MS)} awake.`);
+    }
+    const windows = awakeWindows(ctx);
+    if (windows.length >= MIN_SAMPLES && median(windows) > red * MIN_MS) {
+      tip(8, 'Naps', `Naps are coming late: aim to settle him after ${shortDuration(amber * MIN_MS)}–${shortDuration(red * MIN_MS)} awake.`);
+    }
+
+    const nights = recentNights(ctx);
+    if (nights.length >= MIN_SAMPLES && mean(nights.map((s) => s.nightBreaks.length)) > guide().nightBreaks[1]) {
+      tip(9, 'Nights', 'Lots of night wake-ups: ease off water an hour or two before bed, and make the last trip out right before sleep.');
+    }
+
+    const practised = new Set(tally(thisWeek(ctx, 'training')).map((s) => s.name.toLowerCase()));
+    const skill = stage().skills.find((name) => !practised.has(name.toLowerCase()));
+    if (skill) tip(10, 'Activity and training', `Try ${skill} this week: it's a good one for his age.`);
+    if (!thisWeek(ctx, 'training').some((e) => timeOf(e) >= addDays(ctx.today, -2))) {
+      tip(11, 'Activity and training', 'No training in 3 days: short 5-minute sessions, a few times a day, work well.');
+    }
+
+    return tips.sort((a, b) => a.rank - b.rank);
+  }
+
+  const tipLine = (tip) => h('p', { class: 'tip-line' }, '💡 ', tip.text);
+
+  // The top of Trends. The stage needs only his age, so it shows before any logging.
+  function renderThisWeek(tips) {
+    const { name, about, focus } = stage();
+    const extraDays = ageDays() % 7;
+    mount($('this-week'),
+      h('p', { class: 'trend-sub' }, `${ageWeeks()} wks${extraDays ? ` ${count(extraDays, 'day')}` : ''}`),
+      h('p', { class: 'trend-lead' }, name),
+      h('p', { class: 'week-about' }, about),
+      h('ul', { class: 'focus-list' }, focus.map((item) => h('li', null, item))),
+      tips.slice(0, 3).map(tipLine));
+  }
+
+  // The one most useful tip, on Now.
+  let tipMemo = null;
+
+  function renderTip(list, sessions) {
+    const now = Date.now();
+    // Now redraws every 30 s: only work it out again when the log changes, or on the hour.
+    const hour = Math.floor(now / HOUR_MS);
+    if (!tipMemo || tipMemo.cache !== cache || tipMemo.queue !== queue || tipMemo.hour !== hour) {
+      tipMemo = { cache, queue, hour, tip: suggestions(trendContext(list, sessions, now))[0] };
+    }
+    const { tip } = tipMemo;
+    mount($('tip'), tip && h('button', { type: 'button', class: 'tip', onclick: () => showView('trends') },
+      h('span', { 'aria-hidden': 'true' }, '💡'),
+      h('span', null, tip.text)));
   }
 
   const BLOCKS = [
@@ -1239,15 +1476,17 @@
     ['Accidents', accidentsBlock],
     ['Meals', mealsBlock],
     ['Activity and training', activityBlock],
+    // anytime: a count and a deadline, so it doesn't wait for days of logging.
+    ['Socialization', socialBlock, { anytime: true }],
   ];
 
-  function trendBlock(title, ctx, build) {
-    const body = ctx.missing > 0
+  function trendBlock(ctx, tips, [title, build, { anytime = false } = {}]) {
+    const body = ctx.missing > 0 && !anytime
       ? [h('p', { class: 'empty' }, `Needs ${count(ctx.missing, 'more day')} of logging`)]
       : build(ctx);
     return h('section', null,
       h('h3', { class: 'block-heading' }, title),
-      h('div', { class: 'panel' }, body));
+      h('div', { class: 'panel' }, body, tips.filter((t) => t.block === title).map(tipLine)));
   }
 
   // --- weight: the top of the Trends tab ---
@@ -1320,7 +1559,9 @@
 
     renderWeight(list, now);
     const ctx = trendContext(list, sessions, now);
-    mount($('trends'), BLOCKS.map(([title, build]) => trendBlock(title, ctx, build)));
+    const tips = suggestions(ctx);
+    renderThisWeek(tips);
+    mount($('trends'), BLOCKS.map((block) => trendBlock(ctx, tips, block)));
   }
 
   function renderStatus() {
@@ -1377,6 +1618,7 @@
     renderStatus();
     if (view === 'now') {
       renderNudge(sessions);
+      renderTip(list, sessions);
       renderCards(list, sessions);
     } else if (view === 'history') {
       renderHistory(list, sessions);
@@ -1503,6 +1745,11 @@
     if (draft.type === 'training') {
       body.push(inputWithChips('Skill', CONFIG.skills, 'detail',
         { type: 'text', placeholder: 'Other skill' }, (o) => o));
+    }
+
+    if (draft.type === 'social') {
+      body.push(inputWithChips('What', CONFIG.socialKinds, 'detail',
+        { type: 'text', placeholder: 'Something else' }, (o) => o));
     }
 
     if (ACTIVITY.includes(draft.type)) {

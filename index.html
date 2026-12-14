@@ -33,6 +33,7 @@
 
     <section id="view-now" class="view" aria-label="Now">
       <section id="nudge" aria-label="Reminders"></section>
+      <div id="tip"></div>
       <section id="cards" class="cards" aria-label="Time since. Tap a card to log it."></section>
       <div id="potty-row">
         <button type="button" id="potty-btn" class="potty-btn">
@@ -53,6 +54,10 @@
 
     <section id="view-trends" class="view" aria-labelledby="trends-heading" hidden>
       <h2 id="trends-heading">Trends</h2>
+      <section aria-labelledby="week-heading">
+        <h3 id="week-heading" class="block-heading">This week</h3>
+        <div id="this-week" class="panel"></div>
+      </section>
       <section aria-labelledby="weight-heading">
         <h3 id="weight-heading" class="block-heading">Weight</h3>
         <div id="weight" class="panel"></div>
