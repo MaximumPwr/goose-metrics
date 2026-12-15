@@ -51,7 +51,7 @@ Check: log a pee on one phone, then open the app on the other. It should appear 
 
 ## Changing things as Goose grows
 
-- **Warning times, meal count, choices:** edit [`config.js`](config.js) and publish again. Phones pick it up the second time the app is opened.
+- **Sleep, awake times, pee and meal warnings, meal count, exercise:** these change with his age. Edit the age table (`ageGuide`) in [`config.js`](config.js); each row covers the weeks up to `untilWeeks`. Everything else there (choices, the poop warning) is edited the same way. Publish again and phones pick it up the second time the app is opened.
 - **A new event type** (meds, vet): add a line to `types` in `config.js`. No Sheet or script change needed.
 - **Changing `Code.gs`:** paste the new version, then **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**. This keeps the same URL; "New deployment" would give you a new one.
 
