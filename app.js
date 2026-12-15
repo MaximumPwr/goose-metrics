@@ -213,19 +213,24 @@
 
   // ---------- age ----------
 
-  function ageDays() {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+  // Each of these takes the moment to judge him at (default: now), so a past day
+  // can be measured against the age he was then.
+  function ageDays(at = Date.now()) {
+    const day = new Date(at);
+    day.setHours(0, 0, 0, 0);
     // Rounded, so a daylight saving change can't lose a day.
-    return Math.round((today - new Date(`${CONFIG.birthday}T00:00`)) / DAY_MS);
+    return Math.round((day - new Date(`${CONFIG.birthday}T00:00`)) / DAY_MS);
   }
 
-  const ageWeeks = () => Math.floor(ageDays() / 7);
-  const ageMonths = () => ageDays() / (365.25 / 12);
-  const guide = () => CONFIG.ageGuide.find((row) => row.untilWeeks === null || ageWeeks() < row.untilWeeks);
-  // Roughly how long a puppy can hold it: his age in months plus one, to the nearest half hour.
-  const holdHours = () => Math.round((ageMonths() + 1) * 2) / 2;
-  const stage = () => CONFIG.stages.find((row) => row.untilWeeks === null || ageWeeks() < row.untilWeeks);
+  const ageWeeks = (at) => Math.floor(ageDays(at) / 7);
+  const ageMonths = (at) => ageDays(at) / (365.25 / 12);
+  const rowAt = (rows, at) => rows.find((row) => row.untilWeeks === null || ageWeeks(at) < row.untilWeeks);
+  const guide = (at) => rowAt(CONFIG.ageGuide, at);
+  const stage = (at) => rowAt(CONFIG.stages, at);
+  // One walk, in minutes: a few minutes per month of age, up to a ceiling.
+  const exerciseMin = (at) => Math.min(CONFIG.exerciseMaxMin, Math.floor(ageMonths(at) * CONFIG.exerciseMinPerMonthOfAge));
+  // Roughly how long a puppy can hold it: his age in months plus one, to the nearest half hour, up to a ceiling.
+  const holdHours = (at) => Math.min(CONFIG.holdMaxHours, Math.round((ageMonths(at) + 1) * 2) / 2);
 
   // ---------- sleep ----------
 
@@ -363,7 +368,8 @@
     return '';
   }
 
-  const level = (key, ms) => levelFor(CONFIG.thresholds[key], ms);
+  // Pee and meal warnings come from his age row; the rest from CONFIG.thresholds.
+  const level = (key, ms) => levelFor(guide()[key] || CONFIG.thresholds[key], ms);
 
   const joined = (parts) => parts.filter(Boolean).flatMap((part, i) => (i ? [' · ', part] : [part]));
 
@@ -425,7 +431,7 @@
       h('span', { class: 'battery-text' },
         h('strong', null, `${duration(slept)} of ${low}–${high}h`), ' in the last 24h'),
       h('span', { class: 'card-sub' },
-        days > 0 ? `${days}-day avg ${duration(average)}` : 'Less than a day logged'),
+        `${days > 0 ? `${days}-day avg ${duration(average)}` : 'Less than a day logged'} · guide at ${ageWeeks()} wks`),
     ];
   }
 
@@ -499,12 +505,13 @@
       if (!last) return nothingYet('meal', label);
       const since = now - timeOf(last);
       const today = list.filter((e) => e.type === 'meal' && isSameDay(timeOf(e), now)).length;
+      const { mealsPerDay } = guide();
       return card({
         kind: 'meal',
         label,
         value: bigAgo(since),
-        status: today >= CONFIG.mealsPerDay ? '' : level('meal', since),
-        sub: [`${today} of ${CONFIG.mealsPerDay} today`, detailOf(last), last.who],
+        status: today >= mealsPerDay ? '' : level('meal', since),
+        sub: [`${today} of ${mealsPerDay} today`, detailOf(last), last.who],
       });
     };
 
@@ -513,14 +520,13 @@
       const today = list.filter((e) => ACTIVITY.includes(e.type) && isSameDay(timeOf(e), now));
       const minutes = today.reduce((sum, e) => sum + (Number(e.duration_min) || 0), 0);
       const met = list.filter((e) => e.type === 'social' && isSameDay(timeOf(e), now)).length;
-      const each = Math.floor(ageMonths() * CONFIG.exerciseMinPerMonthOfAge);
       return card({
         kind: 'activity',
         label: '🦮 Walk / play',
         value: [`${minutes} min`, h('small', null, ' today')],
         sub: [
           `${today.length} ${today.length === 1 ? 'session' : 'sessions'}`,
-          `guide ~${each} min each at ${ageWeeks()} wks`,
+          `walks ~${exerciseMin()} min each, up to ${CONFIG.walksPerDay} a day`,
         ],
         extra: met > 0 && h('span', { class: 'card-sub' }, `🐾 ${met} new today`),
       });
@@ -899,18 +905,23 @@
     return `latest ${format(have[have.length - 1])}, lowest ${format(Math.min(...have))}, highest ${format(Math.max(...have))}`;
   }
 
-  // One bar per value (null = nothing logged). band: a shaded [low, high] range, e.g. the sleep guide.
+  // One bar per value (null = nothing logged). band: a shaded [low, high] range, e.g. the sleep guide,
+  // or one range per bar when the guide changes along the chart; equal neighbours merge into one block.
   // Labels go underneath as HTML: SVG text would stretch with the chart.
   function bars(values, { labels = [], band = null, tone = '', label, hours = false }) {
     const n = values.length;
-    const top = Math.max(1, band ? band[1] : 0, ...values.filter((v) => v !== null)) * 1.08;
+    const bands = band && (Array.isArray(band[0]) ? band : values.map(() => band));
+    const top = Math.max(1, ...(bands || []).map((b) => b[1]), ...values.filter((v) => v !== null)) * 1.08;
     const svg = svgEl('svg', {
       class: 'chart-svg', viewBox: `0 0 ${n * 10} 100`, preserveAspectRatio: 'none', role: 'img', 'aria-label': label,
     });
-    if (band) {
+    for (let from = 0, to = 0; bands && from < n; from = to) {
+      const [low, high] = bands[from];
+      to = from + 1;
+      while (to < n && bands[to][0] === low && bands[to][1] === high) to += 1;
       svg.append(svgEl('rect', {
-        class: 'band', x: 0, width: n * 10,
-        y: (100 - (band[1] / top) * 100).toFixed(2), height: (((band[1] - band[0]) / top) * 100).toFixed(2),
+        class: 'band', x: from * 10, width: (to - from) * 10,
+        y: (100 - (high / top) * 100).toFixed(2), height: (((high - low) / top) * 100).toFixed(2),
       }));
     }
     values.forEach((value, i) => {
@@ -1145,9 +1156,9 @@
       baseline(average, [low, high], 'hours a day (shaded)'),
       bars(perDay, {
         tone: 'sleep',
-        band: [low, high],
+        band: ctx.days.map((d) => guide(d).sleepHours), // each day against the guide for the age he was
         labels: ctx.days.map(dayLabel),
-        label: `Sleep per day for the last 28 days, with the ${low} to ${high} hour guide: ${describeValues(perDay, (v) => duration(v * HOUR_MS))}.`,
+        label: `Sleep per day for the last 28 days, shaded with the guide for his age on each day (${low} to ${high} hours today): ${describeValues(perDay, (v) => duration(v * HOUR_MS))}.`,
       }),
     ];
   }
@@ -1267,7 +1278,7 @@
       lead(`${count(perWeek[3], 'accident')} this week, ${perWeek[2]} last week.`),
       potty.length >= MIN_SAMPLES && sub(`Inside ${percent(inside, potty.length)} of potty trips over the last week.`),
       sinceOutside.length >= MIN_SAMPLES && sub(`Accidents happen about ${duration(median(sinceOutside))} after his last outside pee.`),
-      h('p', { class: 'trend-baseline' }, CONFIG.accidentNote),
+      ageWeeks() < CONFIG.accidentNoteUntilWeeks && h('p', { class: 'trend-baseline' }, CONFIG.accidentNote),
       chartTitle('Accidents per week'),
       bars(perWeek, {
         tone: 'accident', labels,
@@ -1288,10 +1299,12 @@
   }
 
   function mealsBlock(ctx) {
-    // The 1st, 2nd, 3rd... meal of each recent day.
-    const times = Array.from({ length: CONFIG.mealsPerDay }, () => []);
+    // The 1st, 2nd, 3rd... meal of each recent day. The count in force at the start
+    // of the week, so a switch from 3 meals to 2 doesn't hide the third one.
+    const perDay = guide(ctx.recent[0]).mealsPerDay;
+    const times = Array.from({ length: perDay }, () => []);
     for (const day of loggedIn(ctx, ctx.recent)) {
-      eventsOn(ctx, day).filter((e) => e.type === 'meal').slice(0, CONFIG.mealsPerDay)
+      eventsOn(ctx, day).filter((e) => e.type === 'meal').slice(0, perDay)
         .forEach((e, i) => times[i].push(sinceNoon(timeOf(e))));
     }
     const usual = times.filter((t) => t.length >= MIN_SAMPLES).map((t) => clockOfNoonMinutes(median(t)));
@@ -1328,10 +1341,10 @@
         .reduce((sum, e) => sum + (Number(e.duration_min) || 0), 0)
       : null));
     const recentMinutes = minutes.slice(-RECENT_DAYS).filter((v) => v !== null);
-    const each = Math.floor(ageMonths() * CONFIG.exerciseMinPerMonthOfAge);
-    // The guide is for one walk or play session; training is brain work, so it's left out.
+    const each = exerciseMin();
+    // The guide is for one walk. Play is free and training is brain work, so they're left out.
     const lengths = ctx.recent.flatMap((day) => eventsOn(ctx, day))
-      .filter((e) => (e.type === 'walk' || e.type === 'play') && Number(e.duration_min) > 0)
+      .filter((e) => e.type === 'walk' && Number(e.duration_min) > 0)
       .map((e) => Number(e.duration_min));
 
     // Training sessions per skill over the last 7 days, most practised first.
@@ -1340,8 +1353,8 @@
     return [
       lead(`About ${Math.round(median(recentMinutes))} min a day of walks, play and training.`),
       lengths.length >= MIN_SAMPLES
-        ? baseline(median(lengths), [null, each], 'per walk or play', (v) => `${Math.round(v)} min`)
-        : sub(`Guide: about ${each} min per session at ${ageWeeks()} wks.`),
+        ? baseline(median(lengths), [null, each], 'per walk', (v) => `${Math.round(v)} min`)
+        : sub(`Guide: about ${each} min per walk, up to ${CONFIG.walksPerDay} a day, at ${ageWeeks()} wks.`),
       chartTitle('Minutes per day (last 14 days)'),
       bars(minutes, {
         tone: '', labels: ctx.fortnight.map(dayLabel),
@@ -1392,9 +1405,10 @@
     }
 
     const { missing } = socialStats(ctx);
-    if (socialWindow() && missing.length) {
+    if (ageWeeks() < CONFIG.socialTipsUntilWeeks && missing.length) {
       const kind = missing[ageDays() % missing.length]; // a different one each day
-      tip(3, 'Socialization', CONFIG.socialIdeas[kind] || `Nothing under ${kind} this week: give it a try.`);
+      // While the window is open this matters; after it, it's a nudge that ranks last.
+      tip(socialWindow() ? 3 : 12, 'Socialization', CONFIG.socialIdeas[kind] || `Nothing under ${kind} this week: give it a try.`);
     }
 
     const hours = hourCounts(accidents.map(timeOf));
@@ -1439,15 +1453,71 @@
 
   const tipLine = (tip) => h('p', { class: 'tip-line' }, '💡 ', tip.text);
 
+  // What one row of the age table says, as [label, text, unit], in the order they're listed.
+  function guideFacts(row) {
+    const range = ([low, high]) => (low === high ? `${low}` : `${low}–${high}`);
+    const mins = (m) => shortDuration(m * MIN_MS);
+    return [
+      ['sleep', `${range(row.sleepHours)}h`, ''],
+      ['awake up to', mins(row.awake.red), ''],
+      ['nap soon after', mins(row.awake.amber), ''],
+      ['naps', range(row.napsPerDay), ' a day'],
+      ['pees', range(row.peesPerDay), ' a day'],
+      ['poops', range(row.poopsPerDay), ' a day'],
+      ['pee warning', mins(row.pee.amber), ''],
+      ['night breaks', range(row.nightBreaks), ''],
+      ['meals', `${row.mealsPerDay}`, ' a day'],
+      ['meal warning', mins(row.meal.amber), ''],
+    ];
+  }
+
+  // What differs between two rows. Worked out from the table itself, so editing it updates the text.
+  function guideChanges(from, to) {
+    const before = guideFacts(from);
+    return guideFacts(to)
+      .map(([label, text, unit], i) => ({ label, unit, was: before[i][1], now: text }))
+      .filter((c) => c.was !== c.now);
+  }
+
+  // For a week after he moves into a new row: what moved. Always: what the next row changes.
+  function ageSteps() {
+    const rows = CONFIG.ageGuide;
+    const at = rows.indexOf(guide());
+    const days = ageDays();
+    const steps = { moved: null, next: null };
+
+    if (at > 0 && days - rows[at - 1].untilWeeks * 7 < RECENT_DAYS) {
+      const changes = guideChanges(rows[at - 1], rows[at]);
+      if (changes.length) {
+        steps.moved = `New at ${rows[at - 1].untilWeeks} weeks: `
+          + changes.map((c) => `${c.label} ${c.was} → ${c.now}${c.unit}`).join(' · ');
+      }
+    }
+
+    if (rows[at].untilWeeks !== null) {
+      const changes = guideChanges(rows[at], rows[at + 1]);
+      const left = rows[at].untilWeeks * 7 - days;
+      const away = left < 7 ? count(left, 'day') : count(Math.round(left / 7), 'week');
+      if (changes.length) {
+        steps.next = `At ${rows[at].untilWeeks} weeks (${away} away): `
+          + changes.map((c) => `${c.label} ${c.now}${c.unit}`).join(' · ');
+      }
+    }
+    return steps;
+  }
+
   // The top of Trends. The stage needs only his age, so it shows before any logging.
   function renderThisWeek(tips) {
     const { name, about, focus } = stage();
     const extraDays = ageDays() % 7;
+    const { moved, next } = ageSteps();
     mount($('this-week'),
       h('p', { class: 'trend-sub' }, `${ageWeeks()} wks${extraDays ? ` ${count(extraDays, 'day')}` : ''}`),
       h('p', { class: 'trend-lead' }, name),
       h('p', { class: 'week-about' }, about),
       h('ul', { class: 'focus-list' }, focus.map((item) => h('li', null, item))),
+      moved && h('p', { class: 'age-note' }, moved),
+      next && h('p', { class: 'age-note later' }, next),
       tips.slice(0, 3).map(tipLine));
   }
 

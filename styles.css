@@ -423,6 +423,8 @@ button.card {
 .tip-line { margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--line); font-size: 14px; }
 .week-about { margin: 0; font-size: 14px; }
 .focus-list { margin: 8px 0 0; padding-left: 18px; font-size: 14px; }
+.age-note { margin: 10px 0 0; font-size: 13px; }
+.age-note.later { color: var(--muted); }
 
 /* ---------- forms ---------- */
 
