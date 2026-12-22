@@ -317,6 +317,29 @@
     };
   }
 
+  // Whose watch the accidents happened on. `list` is newest first and holds every
+  // accident ever. days: calendar days since that person's last one, null if none.
+  function watchScore(list, now) {
+    const key = (name) => String(name || '').trim().toLowerCase();
+    const accidents = list.filter(isAccident);
+    const people = CONFIG.people.map((name) => {
+      const theirs = accidents.filter((e) => key(e.who) === key(name));
+      const days = theirs.length
+        ? Math.max(0, Math.round((startOfDay(now) - startOfDay(timeOf(theirs[0]))) / DAY_MS)) : null;
+      return { name, count: theirs.length, days };
+    });
+    // The longest clean run wins, and never having had one beats any run. A tie wins nothing.
+    const run = (person) => person.days ?? Infinity;
+    const best = Math.max(...people.map(run));
+    const leaders = people.filter((p) => run(p) === best);
+    return {
+      total: accidents.length,
+      unassigned: accidents.length - people.reduce((sum, p) => sum + p.count, 0),
+      people,
+      winner: leaders.length === 1 ? leaders[0].name : null,
+    };
+  }
+
   // ---------- DOM helpers ----------
 
   // Text always goes in as text nodes, so nothing typed into the Sheet can run as HTML.
@@ -1027,6 +1050,11 @@
 
   // --- numbers that a block and the suggestions both use ---
 
+  const mondayOf = (ms) => addDays(startOfDay(ms), -((new Date(ms).getDay() + 6) % 7));
+
+  // The longest a night went without him waking to go out.
+  const longestStretch = (session) => Math.max(...gapsBetween([session.start, ...session.nightBreaks, session.end]));
+
   const daytimeNaps = (ctx) => ctx.sessions.filter((s) => !s.overnight && s.end !== null && inDays(s.start, ctx.recent));
 
   // Awake window: end of one sleep to the start of the next, both in the daytime.
@@ -1121,15 +1149,14 @@
     const nights = recentNights(ctx);
     if (nights.length < MIN_SAMPLES) return [sub('Not enough nights logged this week to show a pattern.')];
 
-    const longest = (s) => Math.max(...gapsBetween([s.start, ...s.nightBreaks, s.end]));
     const bed = median(nights.map((s) => sinceNoon(s.start)));
     const up = median(nights.map((s) => sinceNoon(s.end)));
     const breaks = mean(nights.map((s) => s.nightBreaks.length));
 
     const last14 = ctx.sessions
       .filter((s) => s.overnight && s.end !== null && s.end >= ctx.fortnight[0] && s.end <= ctx.now).slice(-14);
-    const hours = last14.map((s) => longest(s) / HOUR_MS);
-    const stretch = median(nights.map(longest));
+    const hours = last14.map((s) => longestStretch(s) / HOUR_MS);
+    const stretch = median(nights.map(longestStretch));
     const hold = holdHours() * HOUR_MS;
     return [
       lead(`Usually asleep around ${clockOfNoonMinutes(bed)} and up around ${clockOfNoonMinutes(up)}.`),
@@ -1259,12 +1286,28 @@
     ];
   }
 
+  const statList = (rows) => h('ul', { class: 'stat-list' },
+    rows.map(([name, text]) => h('li', null, h('span', null, name), h('span', null, text))));
+
+  // All-time, so it shows even when the last 4 weeks are clean.
+  function watchNodes(ctx) {
+    const score = watchScore(ctx.list, ctx.now);
+    if (!score.total) return [];
+    const rows = score.people.map((p) => {
+      const record = p.count === 0 ? 'none yet'
+        : `${count(p.count, 'accident')} · ${p.days === 0 ? 'accident today' : `${count(p.days, 'day')} clean`}`;
+      return [p.name, p.name === score.winner ? `${record} 🏆` : record];
+    });
+    if (score.unassigned) rows.push(['Unassigned', count(score.unassigned, 'accident')]);
+    return [chartTitle('On whose watch (all time)'), statList(rows)];
+  }
+
   function accidentsBlock(ctx) {
     const accidents = ctx.events.filter(isAccident);
-    if (!accidents.length) return [lead('No accidents in the last 4 weeks. 🎉')];
+    if (!accidents.length) return [lead('No accidents in the last 4 weeks. 🎉'), ...watchNodes(ctx)];
 
     // Four weeks starting on Monday; the last one is this week so far.
-    const monday = addDays(ctx.today, -((new Date(ctx.today).getDay() + 6) % 7));
+    const monday = mondayOf(ctx.today);
     const starts = [3, 2, 1, 0].map((w) => addDays(monday, -7 * w));
     const perWeek = starts.map((from) => accidents.filter((e) => timeOf(e) >= from && timeOf(e) < addDays(from, 7)).length);
     const labels = starts.map((from, i) => (i === 3 ? 'this week' : i === 2 ? 'last week' : shortDate(from)));
@@ -1279,6 +1322,7 @@
       potty.length >= MIN_SAMPLES && sub(`Inside ${percent(inside, potty.length)} of potty trips over the last week.`),
       sinceOutside.length >= MIN_SAMPLES && sub(`Accidents happen about ${duration(median(sinceOutside))} after his last outside pee.`),
       ageWeeks() < CONFIG.accidentNoteUntilWeeks && h('p', { class: 'trend-baseline' }, CONFIG.accidentNote),
+      ...watchNodes(ctx),
       chartTitle('Accidents per week'),
       bars(perWeek, {
         tone: 'accident', labels,
@@ -1537,7 +1581,70 @@
       h('span', null, tip.text)));
   }
 
+  // --- weekly recap: the last finished Monday to Sunday, against the week before ---
+
+  function weekFigures(ctx, from) {
+    const to = addDays(from, 7);
+    const days = Array.from({ length: 7 }, (_, i) => addDays(from, i));
+    const perDay = sleepPerDay(ctx);
+    const nights = ctx.sessions.filter((s) => s.overnight && s.end !== null && s.end >= from && s.end < to);
+    return {
+      logged: loggedIn(ctx, days).length,
+      accidents: ctx.events.filter((e) => isAccident(e) && timeOf(e) >= from && timeOf(e) < to).length,
+      sleep: mean(perDay.filter((v, i) => v !== null && inDays(ctx.days[i], days))),
+      night: nights.length ? Math.max(...nights.map(longestStretch)) : null,
+      // ctx.list is newest first, so this is the latest weigh-in by the end of the week.
+      weighIn: ctx.list.find((e) => e.type === 'weight' && Number(e.weight_lb) > 0 && timeOf(e) < to),
+    };
+  }
+
+  // "3 fewer than the week before". diff is this week less the one before, already rounded.
+  const versus = (diff, [up, down], format) => (diff === 0 ? 'same as the week before'
+    : `${format(Math.abs(diff))} ${diff > 0 ? up : down} than the week before`);
+
+  function recapBlock(ctx) {
+    const from = addDays(mondayOf(ctx.today), -7);
+    const week = weekFigures(ctx, from);
+    const heading = lead(`${shortDate(from)} – ${shortDate(addDays(from, 6))}`);
+    if (week.logged < MIN_LOGGED_DAYS) {
+      return [heading, sub(`Not enough logged that week for a recap (${count(week.logged, 'day')} of ${MIN_LOGGED_DAYS}).`)];
+    }
+
+    const before = weekFigures(ctx, addDays(from, -7));
+    const comparable = before.logged >= MIN_LOGGED_DAYS;
+    // A value, plus how it changed when both weeks have it.
+    const row = (value, now, then, words, format) => (comparable && now !== null && then !== null
+      ? `${value} · ${versus(now - then, words, format)}` : value);
+    const minutes = (ms) => (ms === null ? null : Math.floor(ms / MIN_MS));
+    const hoursToMinutes = (hours) => (hours === null ? null : Math.floor(hours * 60));
+    const span = (m) => shortDuration(m * MIN_MS);
+
+    let weight = 'no weigh-ins yet';
+    if (week.weighIn) {
+      const pounds = (e) => (e ? Math.round(Number(e.weight_lb) * 10) : null); // tenths, so the difference is exact
+      weight = comparable && before.weighIn?.id === week.weighIn.id
+        ? `${week.weighIn.weight_lb} lb · no new weigh-in`
+        : row(`${week.weighIn.weight_lb} lb`, pounds(week.weighIn), pounds(before.weighIn),
+          ['heavier', 'lighter'], (tenths) => `${(tenths / 10).toFixed(1)} lb`);
+    }
+
+    return [
+      heading,
+      statList([
+        ['Accidents', row(String(week.accidents), week.accidents, before.accidents, ['more', 'fewer'], String)],
+        ['Sleep per day', row(shortDuration(week.sleep * HOUR_MS),
+          hoursToMinutes(week.sleep), hoursToMinutes(before.sleep), ['more', 'less'], span)],
+        ['Longest night stretch', week.night === null ? 'no nights logged'
+          : row(shortDuration(week.night), minutes(week.night), minutes(before.night), ['longer', 'shorter'], span)],
+        ['Weight', weight],
+      ]),
+      !comparable && sub('Not enough logged the week before to compare.'),
+    ];
+  }
+
   const BLOCKS = [
+    // anytime: it checks its own two weeks, not the last 7 days.
+    ['Weekly recap', recapBlock, { anytime: true }],
     ['Daily timeline', timelineBlock],
     ['Naps', napsBlock],
     ['Nights', nightsBlock],
@@ -1787,9 +1894,17 @@
         (v) => openSheet({ ...draft, type: v, detail: '' })).el));
     }
 
+    // For an accident, `who` means who was watching, so the question says so.
+    const whoHeading = () => (POTTY.includes(draft.type) && draft.detail === 'inside' ? 'On whose watch?' : 'Who');
+    const who = field(whoHeading(), choices(CONFIG.people.map((p) => [p, p]), draft.who,
+      (v) => { draft.who = v; }).el);
+
     if (kind === 'potty' || POTTY.includes(draft.type)) {
       body.push(field('Where', choices([['outside', 'Outside'], ['inside', 'Inside (accident)']],
-        draft.detail, (v) => { draft.detail = v; }).el));
+        draft.detail, (v) => {
+          draft.detail = v;
+          who.querySelector('legend').textContent = whoHeading();
+        }).el));
     }
 
     if (kind === 'sleep') {
@@ -1855,8 +1970,7 @@
     });
     body.push(field('When', nudges?.el, timeInput));
 
-    body.push(field('Who', choices(CONFIG.people.map((p) => [p, p]), draft.who,
-      (v) => { draft.who = v; }).el));
+    body.push(who);
 
     const notes = h('input', { type: 'text', 'aria-label': 'Note', placeholder: 'Optional' });
     notes.value = draft.notes;

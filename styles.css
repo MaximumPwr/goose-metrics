@@ -404,6 +404,13 @@ button.card {
 .skill-list li { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 14px; }
 .skill-list + .trend-sub { margin-top: 8px; }
 
+/* Label on the left, figures on the right: the accident score and the weekly recap. */
+.stat-list { margin: 6px 0 8px; padding: 0; list-style: none; font-size: 14px; font-variant-numeric: tabular-nums; }
+.stat-list li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+.stat-list span:first-child { flex: none; font-weight: 600; }
+.stat-list span:last-child { text-align: right; }
+.panel > .stat-list:last-child { margin-bottom: 0; }
+
 /* ---------- suggestions ---------- */
 
 .tip {
