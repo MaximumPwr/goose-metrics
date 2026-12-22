@@ -45,6 +45,7 @@ Check: log a pee on one phone, then open the app on the other. It should appear 
 - **No signal:** keep logging. The line under the name says how many entries are waiting; they send when the app is open and back online.
 - **Old numbers?** If that line turns red, the dashboard may be behind. Check before skipping a potty trip.
 - **Fixing an entry:** tap it in the app. You can also edit the Sheet: change `date` (2026-12-07), `time` (14:05 or 2:05 PM), `detail`, `notes` and so on. The app picks it up on its next refresh.
+- **Who, on accidents:** for a pee or poop inside, `who` means who was watching him, not who logged it. Trends keeps the score.
 - **Adding a row by hand:** fill in `date`, `time`, `type` and `who`. The id and timestamp fill themselves in.
 - **Deleted entries** stay in the Sheet with `deleted` = TRUE. Set it to FALSE to bring one back.
 - **CSV:** **File → Download → CSV** in the Sheet (includes deleted rows), or **Export CSV** at the bottom of the app (leaves them out).
