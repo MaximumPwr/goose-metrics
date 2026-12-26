@@ -19,19 +19,33 @@
 
   // ---------- the sitter's link ----------
 
-  // A link ending in #s=<deployment>&g=<key> opens the sitter's page instead of the
-  // app. Browsers never send the part after # to the server, so GitHub can't see it.
+  // sitter.html#s=<deployment>&g=<key> is the sitter's own page. Browsers never send
+  // the part after # to the server, so GitHub can't see it. It's a separate page, with
+  // no app manifest, because the manifest makes a home-screen shortcut open the app's
+  // setup screen instead of the page it was saved from.
+  const isGuest = document.body.dataset.page === 'sitter';
   const link = new URLSearchParams(location.hash.slice(1));
-  const isGuest = link.has('g');
+  // Links sent before the sitter had a separate page point here.
+  if (!isGuest && link.has('g')) {
+    location.replace(`sitter.html${location.hash}`);
+    return;
+  }
   const EXEC_URL = /^https:\/\/script\.google\.com\/macros\/s\/([\w-]+)\/exec$/;
 
   // The key goes last: some apps drop a trailing "-" from a link, and a key never ends in one.
   function guestLink(url, key) {
     const match = EXEC_URL.exec(url);
-    return `${location.origin}${location.pathname}#s=${match ? match[1] : encodeURIComponent(url)}&g=${key}`;
+    return `${new URL('sitter.html', location.href)}#s=${match ? match[1] : encodeURIComponent(url)}&g=${key}`;
   }
 
+  // The link in the address bar or, if a shortcut lost it, the one used here last time.
   function linkSettings() {
+    if (!link.get('g')) {
+      const saved = store.get('link', '');
+      if (!saved) return null;
+      new URLSearchParams(saved).forEach((value, name) => link.set(name, value));
+      history.replaceState(null, '', `#${saved}`); // so a bookmark or shortcut made now is complete
+    }
     const s = link.get('s') || '';
     return { person: 'Guest', url: /^https?:/.test(s) ? s : `https://script.google.com/macros/s/${s}/exec`, key: link.get('g') };
   }
@@ -2235,6 +2249,7 @@
     $('setup-key').value = settings?.key || '';
     $('setup-error').hidden = true;
     $('setup-cancel').hidden = !settings;
+    $('setup-sitter').hidden = Boolean(settings);
     $('setup-local').textContent = settings?.url
       ? 'Disconnect (keep data on this phone)'
       : 'Try it on this phone only';
@@ -2512,8 +2527,20 @@
   }, h('span', { class: 'emoji', 'aria-hidden': 'true' }, emoji), h('span', null, label));
 
   function startGuest() {
-    // The app's manifest would make "Add to Home Screen" open the app's setup screen, not this link.
-    document.querySelector('link[rel="manifest"]').remove();
+    $('guest-title').textContent = CONFIG.pupName;
+    $('guest-sync').addEventListener('click', () => sync());
+    $('guest-accident-close').addEventListener('click', () => $('guest-accident').close());
+    $('guest').hidden = false;
+    $('guest-link-form').addEventListener('submit', useGuestLink);
+    if (!settings || !validEndpoint(settings.url)) {
+      $('guest-lead').textContent = settings
+        ? `This link looks incomplete. Open the one ${owners} sent you again, or paste it here.`
+        : `Paste the link ${owners} sent you. You only need to do this once.`;
+      $('guest-link-form').hidden = false;
+      settings = null; // nothing to sync with
+      return;
+    }
+    store.set('link', location.hash.slice(1));
     // What's stored may be from an earlier link. Entries still waiting to send are kept.
     if (store.get('linkKey', null) !== settings.key) {
       cache = [];
@@ -2523,7 +2550,6 @@
       persist();
     }
     if (guest) settings.person = guest.name;
-    $('guest').hidden = false;
     guestWhen = choices([[0, 'Now'], [15, '15m ago'], [30, '30m ago'], [60, '1h ago']], 0,
       (minutes) => { guestOffset = minutes; });
     $('guest-when').append(guestWhen.el);
@@ -2532,13 +2558,18 @@
       guestButton('accident-poop', '💩', 'Poop', '', () => guestLog('poop', 'inside')));
     // Coming back later, "1h ago" would be a leftover.
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') resetGuestWhen(); });
-    if (!validEndpoint(settings.url) || !settings.key) {
-      $('guest-lead').textContent = `This link looks incomplete. Ask ${owners} to send it again.`;
-      settings = null; // nothing to sync with
-      return;
-    }
     render();
     sync();
+  }
+
+  // Finds the link in whatever was pasted, so copying the whole text message works too.
+  function useGuestLink(submitEvent) {
+    submitEvent.preventDefault();
+    const match = /#(s=[^&\s]+&g=[A-Za-z0-9]+)/.exec($('guest-link').value);
+    $('guest-link-error').hidden = Boolean(match);
+    if (!match) return;
+    location.hash = match[1];
+    location.reload();
   }
 
   function resetGuestWhen() {
@@ -2664,38 +2695,43 @@
     sync();
   }
 
-  $('title').textContent = CONFIG.pupName;
-  $('guest-title').textContent = CONFIG.pupName;
-  $('guest-sync').addEventListener('click', () => sync());
-  $('guest-accident-close').addEventListener('click', () => $('guest-accident').close());
-  $('stay-form').addEventListener('submit', submitStay);
-  $('stay-close').addEventListener('click', () => $('stay-sheet').close());
-  $('stay-delete').addEventListener('click', cancelStay);
-  $('stay-link').addEventListener('change', () => { $('stay-notes-row').hidden = !$('stay-link').checked; });
-  $('open-settings').addEventListener('click', showSetup);
-  $('sync-status').addEventListener('click', () => {
-    if (isLocal() || syncError?.kind === 'auth') showSetup();
-    else sync();
-  });
-  $('setup-form').addEventListener('submit', connect);
-  $('setup-local').addEventListener('click', useLocal);
-  $('setup-cancel').addEventListener('click', () => showHome());
-  $('sheet-form').addEventListener('submit', submitSheet);
-  $('sheet-delete').addEventListener('click', deleteFromSheet);
-  $('sheet-close').addEventListener('click', () => $('sheet').close());
-  $('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) $('sheet').close(); });
-  $('export').addEventListener('click', exportCsv);
-  $('potty-btn').addEventListener('click', () => openNew('potty'));
-  $('open-add').addEventListener('click', openAddMenu);
-  $('add-close').addEventListener('click', () => $('add-menu').close());
-  $('add-menu').addEventListener('click', (e) => { if (e.target === $('add-menu')) $('add-menu').close(); });
-  $('tabbar').addEventListener('click', (e) => {
-    const tab = e.target.closest('[data-view]');
-    if (!tab) return;
-    // From Settings, any other tab leaves without saving, the same as Cancel.
-    if ($('home').hidden) showHome(tab.dataset.view);
-    else showView(tab.dataset.view);
-  });
+  function startOwner() {
+    $('title').textContent = CONFIG.pupName;
+    $('stay-form').addEventListener('submit', submitStay);
+    $('stay-close').addEventListener('click', () => $('stay-sheet').close());
+    $('stay-delete').addEventListener('click', cancelStay);
+    $('stay-link').addEventListener('change', () => { $('stay-notes-row').hidden = !$('stay-link').checked; });
+    $('open-settings').addEventListener('click', showSetup);
+    $('sync-status').addEventListener('click', () => {
+      if (isLocal() || syncError?.kind === 'auth') showSetup();
+      else sync();
+    });
+    $('setup-form').addEventListener('submit', connect);
+    $('setup-local').addEventListener('click', useLocal);
+    $('setup-cancel').addEventListener('click', () => showHome());
+    $('sheet-form').addEventListener('submit', submitSheet);
+    $('sheet-delete').addEventListener('click', deleteFromSheet);
+    $('sheet-close').addEventListener('click', () => $('sheet').close());
+    $('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) $('sheet').close(); });
+    $('export').addEventListener('click', exportCsv);
+    $('potty-btn').addEventListener('click', () => openNew('potty'));
+    $('open-add').addEventListener('click', openAddMenu);
+    $('add-close').addEventListener('click', () => $('add-menu').close());
+    $('add-menu').addEventListener('click', (e) => { if (e.target === $('add-menu')) $('add-menu').close(); });
+    $('tabbar').addEventListener('click', (e) => {
+      const tab = e.target.closest('[data-view]');
+      if (!tab) return;
+      // From Settings, any other tab leaves without saving, the same as Cancel.
+      if ($('home').hidden) showHome(tab.dataset.view);
+      else showView(tab.dataset.view);
+    });
+    if (settings) {
+      showHome();
+      sync();
+    } else {
+      showSetup();
+    }
+  }
 
   document.addEventListener('visibilitychange', refresh);
   window.addEventListener('focus', refresh);
@@ -2707,17 +2743,11 @@
   // reload the page by itself.
   window.addEventListener('hashchange', () => {
     const next = new URLSearchParams(location.hash.slice(1));
-    if (next.get('g') !== link.get('g') || next.get('s') !== link.get('s')) location.reload();
+    if (next.has('g') && (next.get('g') !== link.get('g') || next.get('s') !== link.get('s'))) location.reload();
   });
 
-  if (isGuest) {
-    startGuest();
-  } else if (settings) {
-    showHome();
-    sync();
-  } else {
-    showSetup();
-  }
+  if (isGuest) startGuest();
+  else startOwner();
 
   // Only affects how fast the app opens; everything works without it.
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

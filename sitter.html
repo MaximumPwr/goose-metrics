@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <title>Goose</title>
+
+  <!-- No manifest and no "web-app-capable" tags, on purpose. They make a home-screen
+       shortcut open the app's own setup screen instead of this page. -->
+  <meta name="apple-mobile-web-app-title" content="Goose">
+  <meta name="theme-color" content="#faf6f0" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16130f" media="(prefers-color-scheme: dark)">
+
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-page="sitter">
+
+  <main id="guest" hidden>
+    <header class="topbar">
+      <div>
+        <h1><span id="guest-title">Goose</span></h1>
+        <button type="button" id="guest-sync" class="sync-status"></button>
+      </div>
+    </header>
+    <p id="guest-lead" class="guest-lead"></p>
+    <form id="guest-link-form" novalidate hidden>
+      <label for="guest-link">The link, or the whole text message</label>
+      <input id="guest-link" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <p id="guest-link-error" class="error" role="alert" hidden>That doesn't have the whole link in it. Copy it from the text again.</p>
+      <button type="submit" class="primary">Open</button>
+    </form>
+    <div id="guest-live" hidden>
+      <section id="guest-cards" class="cards" aria-label="How he's doing"></section>
+      <h2>Tap to log</h2>
+      <div id="guest-when"></div>
+      <section id="guest-buttons" class="guest-buttons" aria-label="Log something"></section>
+    </div>
+    <section id="guest-notes"></section>
+    <section id="guest-today"></section>
+  </main>
+
+  <dialog id="guest-accident" aria-labelledby="guest-accident-title">
+    <div class="sheet-head">
+      <h2 id="guest-accident-title">Accident inside</h2>
+      <button type="button" id="guest-accident-close" class="icon-btn" aria-label="Close">✕</button>
+    </div>
+    <p class="muted">It happens! Which was it?</p>
+    <div id="guest-accident-buttons" class="guest-buttons"></div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <span id="toast-text"></span>
+    <button type="button" id="toast-action"></button>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+  <script src="sitter-check.js"></script>
+</body>
+</html>
