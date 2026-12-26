@@ -446,7 +446,7 @@ legend, form > label, .field-label {
 }
 
 input[type="text"], input[type="url"], input[type="password"],
-input[type="number"], input[type="datetime-local"] {
+input[type="number"], input[type="datetime-local"], textarea {
   display: block;
   width: 100%;
   min-width: 0;
@@ -500,6 +500,37 @@ fieldset input[type="text"], fieldset input[type="datetime-local"] { margin: 8px
   font-weight: 600;
 }
 .setup .link-btn { display: block; margin: 8px auto 0; }
+
+textarea { resize: vertical; margin-bottom: 6px; }
+
+/* ---------- a stay away, and the sitter's page ---------- */
+
+.nudge.stay { border-color: var(--line); background: var(--surface); }
+#stay-settings { margin-top: 28px; }
+#stay-panel p { margin: 0 0 4px; }
+
+#guest { padding-bottom: calc(env(safe-area-inset-bottom) + 32px); }
+.guest-lead { margin: 0 0 12px; font-size: 18px; font-weight: 600; }
+.guest-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.guest-buttons button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 76px;
+  padding: 8px;
+  border: 2px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  font-size: 19px;
+  font-weight: 700;
+}
+.guest-buttons .emoji { font-size: 28px; line-height: 1.1; }
+.guest-buttons .wide { grid-column: 1 / -1; }
+.guest-buttons .alert { border-color: var(--red-line); color: var(--red-text); }
+#guest-when { margin-bottom: 10px; }
+#guest-when button { padding: 8px 4px; font-size: 15px; }
+.care-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ---------- bottom sheet ---------- */
 
