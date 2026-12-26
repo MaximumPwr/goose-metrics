@@ -32,6 +32,7 @@
     </header>
 
     <section id="view-now" class="view" aria-label="Now">
+      <section id="stay" aria-label="Goose is away"></section>
       <section id="nudge" aria-label="Reminders"></section>
       <div id="tip"></div>
       <section id="cards" class="cards" aria-label="Time since. Tap a card to log it."></section>
@@ -110,6 +111,29 @@
       <button type="button" id="setup-local" class="secondary">Try it on this phone only</button>
       <button type="button" id="setup-cancel" class="link-btn" hidden>Cancel</button>
     </form>
+
+    <section id="stay-settings" aria-labelledby="stay-heading" hidden>
+      <h2 id="stay-heading">Goose is staying with someone</h2>
+      <div id="stay-panel" class="panel"></div>
+    </section>
+  </main>
+
+  <main id="guest" hidden>
+    <header class="topbar">
+      <div>
+        <h1><span id="guest-title">Goose</span></h1>
+        <button type="button" id="guest-sync" class="sync-status"></button>
+      </div>
+    </header>
+    <p id="guest-lead" class="guest-lead"></p>
+    <div id="guest-live" hidden>
+      <section id="guest-cards" class="cards" aria-label="How he's doing"></section>
+      <h2>Tap to log</h2>
+      <div id="guest-when"></div>
+      <section id="guest-buttons" class="guest-buttons" aria-label="Log something"></section>
+    </div>
+    <section id="guest-notes"></section>
+    <section id="guest-today"></section>
   </main>
 
   <dialog id="sheet" aria-labelledby="sheet-title">
@@ -131,6 +155,42 @@
       <button type="button" id="add-close" class="icon-btn" aria-label="Close">✕</button>
     </div>
     <div id="add-grid" class="quick"></div>
+  </dialog>
+
+  <dialog id="guest-accident" aria-labelledby="guest-accident-title">
+    <div class="sheet-head">
+      <h2 id="guest-accident-title">Accident inside</h2>
+      <button type="button" id="guest-accident-close" class="icon-btn" aria-label="Close">✕</button>
+    </div>
+    <p class="muted">It happens! Which was it?</p>
+    <div id="guest-accident-buttons" class="guest-buttons"></div>
+  </dialog>
+
+  <dialog id="stay-sheet" aria-labelledby="stay-title">
+    <form id="stay-form" method="dialog" novalidate>
+      <div class="sheet-head">
+        <h2 id="stay-title">Plan a stay</h2>
+        <button type="button" id="stay-close" class="icon-btn" aria-label="Close">✕</button>
+      </div>
+      <label for="stay-name">Who's looking after him?</label>
+      <input id="stay-name" type="text" maxlength="40" autocomplete="off" placeholder="Their name or names">
+      <label for="stay-from">From</label>
+      <input id="stay-from" type="datetime-local">
+      <label for="stay-until">Until</label>
+      <input id="stay-until" type="datetime-local">
+      <label id="stay-link-row" class="check">
+        <input id="stay-link" type="checkbox">
+        <span>Give them a link, so they can see how he's doing and log</span>
+      </label>
+      <div id="stay-notes-row">
+        <label for="stay-notes" class="field-label">Care notes, shown on their page</label>
+        <textarea id="stay-notes" rows="7" maxlength="5000" placeholder="Food amounts and times, bedtime routine, vet's number…"></textarea>
+        <p class="trend-sub">Anyone with the link can read these, so leave out door and alarm codes.</p>
+      </div>
+      <p id="stay-error" class="error" role="alert" hidden></p>
+      <button type="submit" id="stay-save" class="primary">Save</button>
+      <button type="button" id="stay-delete" class="danger" hidden>Cancel this stay</button>
+    </form>
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden>

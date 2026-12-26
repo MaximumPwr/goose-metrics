@@ -8,6 +8,13 @@
  *   list  { days }    recent events, plus every weigh-in and every accident inside
  *   save  { events }  add or update by id (deleting = saving with deleted: true)
  *   csv   {}          every event that isn't deleted, as CSV text
+ *   guest       {}                the sitter's name, care notes and link key
+ *   guest_save  { name, notes }   change them, and make the key if there isn't one
+ *   guest_off   {}                forget the key, so the link stops working
+ *
+ * The sitter's link carries its own key (GUEST_KEY, made by guest_save). With it,
+ * list shows the last two days, save can only add entries or take back the
+ * sitter's own, and everything else is refused.
  */
 
 const SHEET_NAME = 'Events';
@@ -15,6 +22,11 @@ const HEADERS = ['id', 'timestamp_iso', 'date', 'time', 'type', 'detail',
   'duration_min', 'weight_lb', 'who', 'notes', 'created_at', 'deleted'];
 // Kept as plain text so Sheets doesn't reformat dates, times or "1/2".
 const TEXT_COLUMNS = ['id', 'timestamp_iso', 'date', 'time', 'type', 'detail', 'who', 'notes', 'created_at'];
+const GUEST_SHEET = 'Guest';
+const GUEST_TYPES = ['pee', 'poop', 'meal', 'sleep_start', 'wake'];
+const GUEST_DAYS = 2;        // how far back the sitter's page can see
+const GUEST_LATE_DAYS = 7;   // how old an entry can be when it arrives, after a spell offline
+const DAY_MS = 24 * 60 * 60 * 1000;
 const ISO_PATTERN = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)(?::\d\d(?:\.\d+)?)?([+-]\d\d:\d\d|Z)$/;
 
 /** Run once from the editor: creates the tab and triggers Google's permission prompt. */
@@ -30,9 +42,14 @@ function doGet() {
 function doPost(e) {
   try {
     const body = JSON.parse(e.postData.contents);
-    const secret = PropertiesService.getScriptProperties().getProperty('KEY');
+    const properties = PropertiesService.getScriptProperties();
+    const secret = properties.getProperty('KEY');
     if (!secret) return json_({ ok: false, error: 'the KEY script property is not set' });
-    if (body.key !== secret) return json_({ ok: false, error: 'unauthorized' });
+    if (body.key !== secret) {
+      const guestKey = properties.getProperty('GUEST_KEY');
+      if (!guestKey || body.key !== guestKey) return json_({ ok: false, error: 'unauthorized' });
+      return json_(withLock_(() => guestRequest_(body)));
+    }
 
     return json_(withLock_(() => {
       switch (body.action) {
@@ -42,6 +59,17 @@ function doPost(e) {
           return Object.assign({ ok: true }, saveEvents_(body.events || []));
         case 'csv':
           return { ok: true, csv: toCsv_(readEvents_(Infinity)) };
+        case 'guest':
+          return { ok: true, guest: guestForOwner_() };
+        case 'guest_save':
+          writeGuest_(body);
+          if (!properties.getProperty('GUEST_KEY')) {
+            properties.setProperty('GUEST_KEY', (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''));
+          }
+          return { ok: true, guest: guestForOwner_() };
+        case 'guest_off':
+          properties.deleteProperty('GUEST_KEY');
+          return { ok: true, guest: guestForOwner_() };
         default:
           return { ok: false, error: 'unknown action' };
       }
@@ -50,6 +78,99 @@ function doPost(e) {
     console.error(error);
     return json_({ ok: false, error: String(error.message || error) });
   }
+}
+
+/** Everything the sitter's link can do. */
+function guestRequest_(body) {
+  const guest = readGuest_();
+  switch (body.action) {
+    case 'list':
+      return { ok: true, guest: guest, events: guestEvents_() };
+    case 'save':
+      return Object.assign({ ok: true }, saveGuestEvents_(body.events || [], guest.name));
+    default:
+      return { ok: false, error: 'not allowed with this link' };
+  }
+}
+
+/** The last two days without anyone's notes, plus any stay that isn't long over. */
+function guestEvents_() {
+  const cutoff = Date.now() - GUEST_DAYS * DAY_MS;
+  return readEvents_(GUEST_DAYS)
+    .filter((event) => {
+      const length = event.type === 'away' ? Number(event.duration_min) * 60 * 1000 : 0;
+      return Date.parse(event.timestamp_iso) + length >= cutoff;
+    })
+    .map((event) => Object.assign(event, { notes: '' }));
+}
+
+/**
+ * New entries go in under the sitter's name, whatever the request says. A row that's
+ * already there is never rewritten: the sitter can only take back their own. Anything
+ * else about it counts as saved, so sending the same entry twice does no harm.
+ */
+function saveGuestEvents_(events, name) {
+  const sheet = getSheet_();
+  const table = readRows_(sheet);
+  const rowById = {};
+  table.rows.forEach((row) => { if (row.record.id) rowById[row.record.id] = row; });
+
+  const fresh = [];
+  const saved = [];
+  const rejected = [];
+  events.forEach((event) => {
+    const row = event && typeof event.id === 'string' && rowById[event.id];
+    if (row) {
+      if (event.deleted === true && row.record.who === name && GUEST_TYPES.indexOf(row.record.type) !== -1) {
+        writeCell_(sheet, table.header, row.number, 'deleted', true);
+      }
+      saved.push(event.id);
+      return;
+    }
+    const age = event ? Date.now() - Date.parse(event.timestamp_iso) : NaN;
+    if (!event || GUEST_TYPES.indexOf(event.type) === -1 || !(age > -DAY_MS && age < GUEST_LATE_DAYS * DAY_MS)) {
+      rejected.push({ id: event && event.id, error: 'not allowed with this link' });
+      return;
+    }
+    fresh.push({
+      id: event.id,
+      timestamp_iso: event.timestamp_iso,
+      type: event.type,
+      detail: event.detail,
+      who: name,
+      created_at: event.created_at,
+      deleted: event.deleted,
+    });
+  });
+  const result = saveEvents_(fresh);
+  return { saved: saved.concat(result.saved), rejected: rejected.concat(result.rejected) };
+}
+
+function getGuestSheet_() {
+  const book = SpreadsheetApp.getActiveSpreadsheet();
+  const existing = book.getSheetByName(GUEST_SHEET);
+  if (existing) return existing;
+  const sheet = book.insertSheet(GUEST_SHEET);
+  sheet.getRange(1, 1, 1, 2).setValues([['name', 'care notes']]).setFontWeight('bold');
+  return sheet;
+}
+
+/** Row 2 of the Guest tab: the sitter's name and the care notes. Fine to edit by hand. */
+function readGuest_() {
+  const cells = getGuestSheet_().getRange(2, 1, 1, 2).getDisplayValues()[0];
+  return { name: cells[0].trim() || 'Guest', notes: cells[1] };
+}
+
+function writeGuest_(guest) {
+  const clean = (value, max) => String(value || '').trim().slice(0, max);
+  // Set to plain text first, so a note that starts with "=" or "+1" stays as typed.
+  getGuestSheet_().getRange(2, 1, 1, 2).setNumberFormat('@')
+    .setValues([[clean(guest.name, 40), clean(guest.notes, 5000)]]);
+}
+
+function guestForOwner_() {
+  const key = PropertiesService.getScriptProperties().getProperty('GUEST_KEY') || '';
+  return Object.assign(readGuest_(), { key: key });
 }
 
 function json_(data) {
@@ -185,7 +306,7 @@ function readEvents_(days) {
   const sheet = getSheet_();
   const table = readRows_(sheet);
   const zone = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
-  const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+  const cutoff = Date.now() - days * DAY_MS;
   const seen = {};
   const events = [];
 
@@ -208,9 +329,10 @@ function readEvents_(days) {
     seen[id] = true;
 
     // Weigh-ins and accidents go back all-time, for the weight chart and the accident-free timer.
+    // So do stays away, since a long one can start before the cutoff and end after it.
     const accident = (type === 'pee' || type === 'poop')
       && String(record.detail).trim().toLowerCase() === 'inside';
-    if (type !== 'weight' && !accident && Date.parse(timestamp) < cutoff) return;
+    if (type !== 'weight' && type !== 'away' && !accident && Date.parse(timestamp) < cutoff) return;
     events.push({
       id: id,
       timestamp_iso: timestamp,

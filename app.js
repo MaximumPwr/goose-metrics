@@ -17,27 +17,51 @@
 
   const $ = (id) => document.getElementById(id);
 
+  // ---------- the sitter's link ----------
+
+  // A link ending in #s=<deployment>&g=<key> opens the sitter's page instead of the
+  // app. Browsers never send the part after # to the server, so GitHub can't see it.
+  const link = new URLSearchParams(location.hash.slice(1));
+  const isGuest = link.has('g');
+  const EXEC_URL = /^https:\/\/script\.google\.com\/macros\/s\/([\w-]+)\/exec$/;
+
+  // The key goes last: some apps drop a trailing "-" from a link, and a key never ends in one.
+  function guestLink(url, key) {
+    const match = EXEC_URL.exec(url);
+    return `${location.origin}${location.pathname}#s=${match ? match[1] : encodeURIComponent(url)}&g=${key}`;
+  }
+
+  function linkSettings() {
+    const s = link.get('s') || '';
+    return { person: 'Guest', url: /^https?:/.test(s) ? s : `https://script.google.com/macros/s/${s}/exec`, key: link.get('g') };
+  }
+
   // ---------- storage ----------
+
+  // The sitter's page keeps its own data, so opening the link on a phone that
+  // already has the app can't touch that phone's setup.
+  const PREFIX = isGuest ? 'goose-guest.' : 'goose.';
 
   const store = {
     get(name, fallback) {
       try {
-        const raw = localStorage.getItem('goose.' + name);
+        const raw = localStorage.getItem(PREFIX + name);
         return raw === null ? fallback : JSON.parse(raw);
       } catch {
         return fallback;
       }
     },
     set(name, value) {
-      localStorage.setItem('goose.' + name, JSON.stringify(value));
+      localStorage.setItem(PREFIX + name, JSON.stringify(value));
     },
   };
 
-  let settings = store.get('settings', null); // { person, url, key }
+  let settings = isGuest ? linkSettings() : store.get('settings', null); // { person, url, key }
   let cache = store.get('cache', []);         // what the Sheet last told us (or everything, in local mode)
   let queue = store.get('queue', []);         // [{ stamp, event }] not yet confirmed by the Sheet
   let lastSync = store.get('lastSync', 0);
   let syncError = null;                       // { kind, text }
+  let guest = store.get('guest', null);       // { name, notes }, plus { key } on Max's and Kara's phones
 
   const isLocal = () => !settings || !settings.url;
 
@@ -45,6 +69,7 @@
     store.set('cache', cache);
     store.set('queue', queue);
     store.set('lastSync', lastSync);
+    store.set('guest', guest);
   }
 
   // ---------- events ----------
@@ -62,11 +87,34 @@
   }
 
   // Newest first. Unsent changes win over what the Sheet last said.
-  function visibleEvents() {
+  function everything() {
     return upsert(cache, queue.map((q) => q.event))
       .filter((e) => !e.deleted && !Number.isNaN(timeOf(e)))
       .sort((a, b) => timeOf(b) - timeOf(a));
   }
+
+  // The log itself. Stays are saved as events too, but nothing happened to Goose
+  // at that moment, so they're kept apart: see stays().
+  const visibleEvents = () => everything().filter((e) => e.type !== 'away');
+
+  // ---------- stays away ----------
+
+  // A stay is one "away" event: when it starts, how long it is (duration_min) and
+  // who he's with (detail). Oldest first.
+  const stays = () => everything().filter((e) => e.type === 'away').reverse().map((event) => ({
+    event,
+    name: String(event.detail || '') || 'a sitter',
+    start: timeOf(event),
+    end: timeOf(event) + (Number(event.duration_min) || 0) * MIN_MS,
+  }));
+
+  const stayAt = (away, at) => away.find((s) => at >= s.start && at < s.end) || null;
+  const touchesStay = (away, from, to) => away.some((s) => from < s.end && to > s.start);
+  // The one happening now or, failing that, the next one planned.
+  const nextStay = (now) => stays().find((s) => s.end > now) || null;
+  // Warnings count from when he got back: nobody was logging for you before that.
+  const homeSince = (away, now) => Math.max(0, ...away.map((s) => s.end).filter((end) => end <= now));
+  const owners = CONFIG.people.join(' or ');
 
   function saveEvents(changes) {
     if (isLocal()) {
@@ -109,10 +157,10 @@
   function describeError(error) {
     if (error instanceof ApiError) {
       return error.message === 'unauthorized'
-        ? { kind: 'auth', text: 'Wrong key' }
+        ? { kind: 'auth', text: isGuest ? 'This link has been turned off' : 'Wrong key' }
         : { kind: 'server', text: `Sheet error: ${error.message}` };
     }
-    return { kind: 'network', text: "Can't reach the Sheet" };
+    return { kind: 'network', text: isGuest ? 'No connection' : "Can't reach the Sheet" };
   }
 
   let syncing = null;
@@ -156,12 +204,22 @@
       const result = await api('list', { days: CONFIG.historyDays }, conn);
       if (conn !== settings) return;
       cache = result.events;
+      if (isGuest) {
+        guest = result.guest;
+        settings.person = guest.name;
+      }
       lastSync = Date.now();
       syncError = null;
       persist();
     } catch (error) {
       if (conn !== settings) return;
       syncError = describeError(error);
+      if (isGuest && syncError.kind === 'auth') {
+        // Turned off: don't leave the log and care notes behind on their phone.
+        cache = [];
+        guest = null;
+        persist();
+      }
     }
     render();
   }
@@ -185,6 +243,10 @@
   const shortDate = (ms) => new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
   const isSameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
   const clockOrDate = (ms) => (isSameDay(ms, Date.now()) ? clock(ms) : `${shortDate(ms)}, ${clock(ms)}`);
+  // "today, 5:00 PM", "Tue, 5:00 PM", or with the date once it's a week or more off.
+  const dayAndClock = (ms) => `${isSameDay(ms, Date.now()) ? 'today'
+    : new Date(ms).toLocaleDateString([], Math.abs(ms - Date.now()) < 6 * DAY_MS
+      ? { weekday: 'short' } : { weekday: 'short', month: 'short', day: 'numeric' })}, ${clock(ms)}`;
 
   function dateStamp(ms) {
     const d = new Date(ms);
@@ -250,15 +312,29 @@
 
   // Worked out from the log every time and never saved, so editing or undoing an
   // entry moves the wake-up with it. Oldest first; end is null while he's asleep.
-  function sleepSessions(list) {
+  // A stay starting or ending closes an open sleep, or a forgotten "woke up" would run
+  // for days. Those have an end but no endEvent: nobody knows when he really woke.
+  function sleepSessions(list, away = stays()) {
     // At the same minute, "asleep" goes last: "pee, then crate" isn't a wake-up.
     const ordered = list.slice().sort((a, b) =>
       timeOf(a) - timeOf(b) || (a.type === 'sleep_start') - (b.type === 'sleep_start'));
     const sessions = [];
     let open = null;
+    const handovers = away.flatMap((s) => [s.start, s.end])
+      .filter((at) => at <= Date.now()).sort((a, b) => a - b);
+    const closeAtHandover = (until) => {
+      while (handovers.length && handovers[0] <= until) {
+        const at = handovers.shift();
+        if (open && open.start < at) {
+          open.end = at;
+          open = null;
+        }
+      }
+    };
 
     for (const event of ordered) {
       const at = timeOf(event);
+      closeAtHandover(at);
       if (event.type === 'sleep_start') {
         if (open) continue;
         const overnight = isNightHour(at);
@@ -286,8 +362,11 @@
         }
       }
     }
+    closeAtHandover(Infinity);
     return sessions;
   }
+
+  const wakeUnknown = (session) => session.end !== null && !session.endEvent;
 
   const isNapping = (sessions) => sessions.length > 0 && sessions[sessions.length - 1].end === null;
 
@@ -332,9 +411,18 @@
     const run = (person) => person.days ?? Infinity;
     const best = Math.max(...people.map(run));
     const leaders = people.filter((p) => run(p) === best);
+    // Sitters are listed under their own name, but aren't in the running.
+    const known = CONFIG.people.map(key);
+    const others = new Map();
+    for (const event of accidents) {
+      const name = key(event.who);
+      if (!name || known.includes(name)) continue;
+      others.set(name, { name: others.get(name)?.name || String(event.who).trim(), count: (others.get(name)?.count || 0) + 1 });
+    }
     return {
       total: accidents.length,
-      unassigned: accidents.length - people.reduce((sum, p) => sum + p.count, 0),
+      unassigned: accidents.filter((e) => !key(e.who)).length,
+      others: [...others.values()],
       people,
       winner: leaders.length === 1 ? leaders[0].name : null,
     };
@@ -392,7 +480,7 @@
   }
 
   // Pee and meal warnings come from his age row; the rest from CONFIG.thresholds.
-  const level = (key, ms) => levelFor(guide()[key] || CONFIG.thresholds[key], ms);
+  const limitFor = (key) => guide()[key] || CONFIG.thresholds[key];
 
   const joined = (parts) => parts.filter(Boolean).flatMap((part, i) => (i ? [' · ', part] : [part]));
 
@@ -431,19 +519,23 @@
   const nothingYet = (kind, label, wide) => card({ kind, label, value: '—', sub: ['Nothing logged yet'], wide });
 
   // Sleep in the last 24h against what's usual at his age, plus the recent average.
-  function sleepBattery(list, sessions) {
+  function sleepBattery(list, sessions, away) {
     const now = Date.now();
     const [low, high] = guide().sleepHours;
     const slept = sleptBetween(sessions, now - DAY_MS, now);
 
     // Only whole days the log actually covers. Old weigh-ins don't count as logging.
     const oldest = Math.min(...list.filter((e) => e.type !== 'weight').map(timeOf));
-    const days = Math.min(7, Math.floor((now - oldest) / DAY_MS));
-    const average = days > 0 && sleptBetween(sessions, now - days * DAY_MS, now) / days;
+    const logged = Math.max(0, Math.min(7, Math.floor((now - oldest) / DAY_MS)));
+    // Leave out days he was away: a sitter may not have logged every nap.
+    const home = Array.from({ length: logged }, (_, i) => now - i * DAY_MS)
+      .filter((end) => !touchesStay(away, end - DAY_MS, end));
+    const days = home.length;
+    const average = days > 0 && mean(home.map((end) => sleptBetween(sessions, end - DAY_MS, end)));
 
     // No warning colour until there's a full day to judge.
     const short = low * HOUR_MS - slept;
-    const tone = days < 1 ? '' : short <= 0 ? 'good' : short <= 2 * HOUR_MS ? 'amber' : 'red';
+    const tone = days < 1 || touchesStay(away, now - DAY_MS, now) ? '' : short <= 0 ? 'good' : short <= 2 * HOUR_MS ? 'amber' : 'red';
 
     const fill = h('span', { class: `battery-fill ${tone}` });
     // Set through the DOM: the page's security policy blocks style="" attributes.
@@ -454,7 +546,7 @@
       h('span', { class: 'battery-text' },
         h('strong', null, `${duration(slept)} of ${low}–${high}h`), ' in the last 24h'),
       h('span', { class: 'card-sub' },
-        `${days > 0 ? `${days}-day avg ${duration(average)}` : 'Less than a day logged'} · guide at ${ageWeeks()} wks`),
+        `${days > 0 ? `${days}-day avg ${duration(average)}` : logged > 0 ? 'Average paused while away' : 'Less than a day logged'} · guide at ${ageWeeks()} wks`),
     ];
   }
 
@@ -485,6 +577,10 @@
   function renderCards(list, sessions) {
     const now = Date.now();
     const latest = (types) => list.find((e) => types.includes(e.type));
+    const away = stays();
+    const back = homeSince(away, now);
+    // No warnings while someone else has him: there's nothing you can do about them.
+    const warn = (limit, at) => (stayAt(away, now) ? '' : levelFor(limit, now - Math.max(at, back)));
 
     const potty = (type, label) => {
       const last = latest([type]);
@@ -497,7 +593,7 @@
         kind: type,
         label,
         value: bigAgo(since),
-        status: level(type, since),
+        status: warn(limitFor(type), timeOf(last)),
         sub: [where, clockOrDate(timeOf(last)), last.who],
       });
     };
@@ -533,7 +629,7 @@
         kind: 'meal',
         label,
         value: bigAgo(since),
-        status: today >= mealsPerDay ? '' : level('meal', since),
+        status: today >= mealsPerDay ? '' : warn(limitFor('meal'), timeOf(last)),
         sub: [`${today} of ${mealsPerDay} today`, detailOf(last), last.who],
       });
     };
@@ -561,19 +657,20 @@
       const napping = last.end === null;
       const changed = napping ? last.start : last.end;
       const since = now - changed;
-      const status = napping ? '' : levelFor(guide().awake, since);
+      const unknown = wakeUnknown(last);
+      const status = napping ? '' : warn(guide().awake, changed);
       return card({
         kind: 'sleep',
         label: napping ? '😴 Sleep' : '☀️ Sleep',
-        value: `${napping ? 'Napping' : 'Awake'} ${duration(since)}`,
+        value: unknown ? 'Awake' : `${napping ? 'Napping' : 'Awake'} ${duration(since)}`,
         status,
         flag: status === 'red' ? 'Overtired' : 'Nap soon',
-        sub: [
+        sub: unknown ? ["Last wake-up wasn't logged"] : [
           `since ${clockOrDate(changed)}`,
           napping && capitalize(detailOf(last.startEvent)),
           (napping ? last.startEvent : last.endEvent).who,
         ],
-        extra: sleepBattery(list, sessions),
+        extra: sleepBattery(list, sessions, away),
         wide: true,
       });
     };
@@ -587,6 +684,7 @@
     const now = Date.now();
     const night = sessions.filter((s) => s.overnight).pop();
     const missing = night && night.end !== null
+      && !touchesStay(stays(), night.start, now)
       && isSameDay(night.end, now) && new Date(now).getHours() < 12
       && night.end - night.start > holdHours() * HOUR_MS
       && !night.nightBreaks.length
@@ -693,6 +791,12 @@
 
   const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+  // " · 🧳 with Linda" on days he was away.
+  function awayNote(away, dayStart) {
+    const stay = away.find((s) => touchesStay([s], dayStart, addDays(dayStart, 1)));
+    return stay ? ` · 🧳 with ${stay.name}` : '';
+  }
+
   function dayHeading(dayStart, now) {
     const today = startOfDay(now);
     if (dayStart === today) return 'Today';
@@ -768,9 +872,10 @@
     }
 
     const page = matching.slice(0, historyShown);
+    const away = stays();
     mount($('feed'),
       page.map((day) => h('section', { class: 'day' },
-        h('h3', { class: 'day-heading' }, dayHeading(day.dayStart, now)),
+        h('h3', { class: 'day-heading' }, dayHeading(day.dayStart, now) + awayNote(away, day.dayStart)),
         h('p', { class: 'day-summary' }, daySummary(day.events, sessions, day.dayStart, now)),
         h('ul', { class: 'feed-list' }, day.shown.map(row)))),
       matching.length > page.length && h('button', {
@@ -859,17 +964,24 @@
     // The last 28 complete days, oldest first (the last one is yesterday).
     const days = Array.from({ length: TREND_DAYS }, (_, i) => startOfDay(addDays(today, i - TREND_DAYS)));
     // Weigh-ins aside, oldest first. The Sheet also sends every accident ever, so cut to our own window.
-    const events = list.filter((e) => e.type !== 'weight' && timeOf(e) >= days[0] && timeOf(e) <= now).reverse();
+    const allEvents = list.filter((e) => e.type !== 'weight' && timeOf(e) >= days[0] && timeOf(e) <= now).reverse();
+    // A sitter logs less, and a strange house isn't his routine, so averages and tips
+    // use only his time at home. Accidents and the timeline use everything.
+    const away = stays();
+    const events = allEvents.filter((e) => !stayAt(away, timeOf(e)));
+    const homeSessions = sessions.filter((s) => !wakeUnknown(s) && !touchesStay(away, s.start, s.end ?? now));
     const byDay = new Map();
     for (const event of events) {
       const key = startOfDay(timeOf(event));
       if (!byDay.has(key)) byDay.set(key, []);
       byDay.get(key).push(event);
     }
-    const logged = new Set(days.filter((d) => (byDay.get(d) || []).length >= MIN_DAY_EVENTS));
+    const awayDays = new Set(days.filter((d) => touchesStay(away, d, addDays(d, 1))));
+    const logged = new Set(days.filter((d) => !awayDays.has(d) && (byDay.get(d) || []).length >= MIN_DAY_EVENTS));
     const recent = days.slice(-RECENT_DAYS);
     return {
-      list, sessions, now, today, days, recent, events, byDay, logged,
+      list, now, today, days, recent, events, allEvents, byDay, logged, away, awayDays,
+      sessions: homeSessions, allSessions: sessions,
       fortnight: days.slice(-14),
       missing: Math.max(0, MIN_LOGGED_DAYS - recent.filter((d) => logged.has(d)).length),
     };
@@ -997,7 +1109,7 @@
     const TOP = 16;
     const rows = [ctx.today, ...ctx.days.slice(-(RECENT_DAYS - 1)).reverse()];
     const H = TOP + rows.length * ROW + 2;
-    const totals = ctx.events.filter((e) => inDays(timeOf(e), [rows[rows.length - 1], ctx.today]));
+    const totals = ctx.allEvents.filter((e) => inDays(timeOf(e), [rows[rows.length - 1], ctx.today]));
     const total = (type) => totals.filter((e) => e.type === type).length;
     const accidents = totals.filter(isAccident).length;
 
@@ -1024,7 +1136,7 @@
       svg.append(svgEl('rect', { class: 'tl-track', x: LABEL, y: y + 3, width: PLOT, height: ROW - 6, rx: 3 }));
 
       // An overnight session shows on both days it touches.
-      for (const session of ctx.sessions) {
+      for (const session of ctx.allSessions) {
         for (const [from, to] of sleepIntervals(session, ctx.now)) {
           if (to <= dayStart || from >= dayEnd) continue;
           svg.append(svgEl('rect', {
@@ -1033,7 +1145,7 @@
         }
       }
 
-      for (const event of eventsOn(ctx, dayStart)) {
+      for (const event of ctx.allEvents.filter((e) => startOfDay(timeOf(e)) === dayStart)) {
         const cx = x(timeOf(event)).toFixed(1);
         if (event.type === 'meal') {
           svg.append(svgEl('rect', { class: 'tl-meal', x: Number(cx) - 2, y: mid - 5, width: 4, height: 10, rx: 1 }));
@@ -1075,7 +1187,7 @@
 
   // Hours asleep on each of the 28 days, null where the day wasn't logged.
   const sleepPerDay = (ctx) => ctx.days.map((d) => (ctx.logged.has(d)
-    ? sleptBetween(ctx.sessions, d, addDays(d, 1)) / HOUR_MS : null));
+    ? sleptBetween(ctx.allSessions, d, addDays(d, 1)) / HOUR_MS : null));
 
   // How long since his last outside pee, at the moment of each accident.
   const sinceOutsidePee = (ctx, accidents) => accidents.map((a) => {
@@ -1298,12 +1410,13 @@
         : `${count(p.count, 'accident')} · ${p.days === 0 ? 'accident today' : `${count(p.days, 'day')} clean`}`;
       return [p.name, p.name === score.winner ? `${record} 🏆` : record];
     });
+    score.others.forEach((o) => rows.push([o.name, count(o.count, 'accident')]));
     if (score.unassigned) rows.push(['Unassigned', count(score.unassigned, 'accident')]);
     return [chartTitle('On whose watch (all time)'), statList(rows)];
   }
 
   function accidentsBlock(ctx) {
-    const accidents = ctx.events.filter(isAccident);
+    const accidents = ctx.allEvents.filter(isAccident);
     if (!accidents.length) return [lead('No accidents in the last 4 weeks. 🎉'), ...watchNodes(ctx)];
 
     // Four weeks starting on Monday; the last one is this week so far.
@@ -1315,7 +1428,7 @@
     const potty = ctx.events.filter((e) => POTTY.includes(e.type) && inDays(timeOf(e), ctx.recent));
     const inside = potty.filter(isAccident).length;
 
-    const sinceOutside = sinceOutsidePee(ctx, accidents);
+    const sinceOutside = sinceOutsidePee(ctx, ctx.events.filter(isAccident));
 
     return [
       lead(`${count(perWeek[3], 'accident')} this week, ${perWeek[2]} last week.`),
@@ -1428,7 +1541,7 @@
   // logged, and each rule wants its own examples too. Lowest rank matters most.
   // `block` is the Trends heading the tip also appears under.
   function suggestions(ctx) {
-    if (ctx.missing > 0) return [];
+    if (ctx.missing > 0 || stayAt(ctx.away, ctx.now)) return [];
     const tips = [];
     const tip = (rank, block, text) => tips.push({ rank, block, text });
     const { amber, red } = guide().awake;
@@ -1488,7 +1601,8 @@
     const practised = new Set(tally(thisWeek(ctx, 'training')).map((s) => s.name.toLowerCase()));
     const skill = stage().skills.find((name) => !practised.has(name.toLowerCase()));
     if (skill) tip(10, 'Activity and training', `Try ${skill} this week: it's a good one for his age.`);
-    if (!thisWeek(ctx, 'training').some((e) => timeOf(e) >= addDays(ctx.today, -2))) {
+    if (!touchesStay(ctx.away, addDays(ctx.today, -2), ctx.now)
+      && !thisWeek(ctx, 'training').some((e) => timeOf(e) >= addDays(ctx.today, -2))) {
       tip(11, 'Activity and training', 'No training in 3 days: short 5-minute sessions, a few times a day, work well.');
     }
 
@@ -1590,7 +1704,7 @@
     const nights = ctx.sessions.filter((s) => s.overnight && s.end !== null && s.end >= from && s.end < to);
     return {
       logged: loggedIn(ctx, days).length,
-      accidents: ctx.events.filter((e) => isAccident(e) && timeOf(e) >= from && timeOf(e) < to).length,
+      accidents: ctx.allEvents.filter((e) => isAccident(e) && timeOf(e) >= from && timeOf(e) < to).length,
       sleep: mean(perDay.filter((v, i) => v !== null && inDays(ctx.days[i], days))),
       night: nights.length ? Math.max(...nights.map(longestStretch)) : null,
       // ctx.list is newest first, so this is the latest weigh-in by the end of the week.
@@ -1645,21 +1759,24 @@
   const BLOCKS = [
     // anytime: it checks its own two weeks, not the last 7 days.
     ['Weekly recap', recapBlock, { anytime: true }],
-    ['Daily timeline', timelineBlock],
+    // sitter: includes a sitter's entries, so it has something to show even when a stay
+    // leaves too few days at home for the averages.
+    ['Daily timeline', timelineBlock, { sitter: true }],
     ['Naps', napsBlock],
     ['Nights', nightsBlock],
     ['Total sleep', totalSleepBlock],
     ['Potty', pottyBlock],
-    ['Accidents', accidentsBlock],
+    ['Accidents', accidentsBlock, { sitter: true }],
     ['Meals', mealsBlock],
     ['Activity and training', activityBlock],
     // anytime: a count and a deadline, so it doesn't wait for days of logging.
     ['Socialization', socialBlock, { anytime: true }],
   ];
 
-  function trendBlock(ctx, tips, [title, build, { anytime = false } = {}]) {
-    const body = ctx.missing > 0 && !anytime
-      ? [h('p', { class: 'empty' }, `Needs ${count(ctx.missing, 'more day')} of logging`)]
+  function trendBlock(ctx, tips, [title, build, { anytime = false, sitter = false } = {}]) {
+    const wasAway = ctx.recent.some((d) => ctx.awayDays.has(d));
+    const body = ctx.missing > 0 && !anytime && !(sitter && wasAway)
+      ? [h('p', { class: 'empty' }, `Needs ${count(ctx.missing, 'more day')} of logging${wasAway ? " (days he's away don't count)" : ''}`)]
       : build(ctx);
     return h('section', null,
       h('h3', { class: 'block-heading' }, title),
@@ -1741,8 +1858,7 @@
     mount($('trends'), BLOCKS.map((block) => trendBlock(ctx, tips, block)));
   }
 
-  function renderStatus() {
-    const el = $('sync-status');
+  function renderStatus(el = $('sync-status')) {
     const since = ago(Date.now() - lastSync);
     const waiting = queue.length ? `${queue.length} waiting to send` : '';
     let text;
@@ -1788,12 +1904,14 @@
 
   // Only the visible tab is drawn; the others catch up when opened.
   function render() {
+    if (isGuest) return renderGuest();
     if ($('home').hidden) return;
     const list = visibleEvents();
     const sessions = sleepSessions(list);
     $('age').textContent = `· ${ageWeeks()} wks`;
     renderStatus();
     if (view === 'now') {
+      renderStay();
       renderNudge(sessions);
       renderTip(list, sessions);
       renderCards(list, sessions);
@@ -1896,7 +2014,9 @@
 
     // For an accident, `who` means who was watching, so the question says so.
     const whoHeading = () => (POTTY.includes(draft.type) && draft.detail === 'inside' ? 'On whose watch?' : 'Who');
-    const who = field(whoHeading(), choices(CONFIG.people.map((p) => [p, p]), draft.who,
+    // While he's away, whoever has him can be picked too, and a sitter's entry keeps its name.
+    const names = [...new Set([...CONFIG.people, original?.who, stayAt(stays(), Date.now())?.name].filter(Boolean))];
+    const who = field(whoHeading(), choices(names.map((p) => [p, p]), draft.who,
       (v) => { draft.who = v; }).el);
 
     if (kind === 'potty' || POTTY.includes(draft.type)) {
@@ -2061,7 +2181,7 @@
 
   function localCsv() {
     const cell = (value) => (/[",\r\n]/.test(String(value)) ? `"${String(value).replace(/"/g, '""')}"` : String(value));
-    const rows = visibleEvents().reverse().map((event) => {
+    const rows = everything().reverse().map((event) => {
       const full = {
         ...event,
         date: dateStamp(timeOf(event)),
@@ -2119,9 +2239,11 @@
       ? 'Disconnect (keep data on this phone)'
       : 'Try it on this phone only';
 
-    const onPhone = isLocal() ? visibleEvents().length : 0;
+    const onPhone = isLocal() ? everything().length : 0;
     $('setup-upload-row').hidden = onPhone === 0;
     $('setup-upload-text').textContent = `Also send the ${onPhone} ${onPhone === 1 ? 'entry' : 'entries'} already on this phone`;
+    renderStaySettings();
+    loadGuest();
   }
 
   // Lands on Now unless a tab was tapped: a reopened app should show the status cards first.
@@ -2175,12 +2297,13 @@
     if (isLocal()) {
       // Saving is by id, so sending the same entry twice is harmless.
       if ($('setup-upload').checked) {
-        queue = visibleEvents().map((event) => ({ stamp: newId(), event }));
+        queue = everything().map((event) => ({ stamp: newId(), event }));
       }
       cache = [];
     } else if (conn.url !== settings.url) {
       cache = [];
     }
+    if (conn.url !== settings?.url) guest = null; // a different Sheet has its own link and care notes
     settings = conn;
     syncError = null;
     lastSync = 0;
@@ -2192,13 +2315,345 @@
 
   function useLocal() {
     if (!setupPerson) return setupError('Pick whose phone this is.');
-    cache = visibleEvents();
+    cache = everything();
     queue = [];
+    guest = null;
     settings = { person: setupPerson, url: '', key: '' };
     syncError = null;
     store.set('settings', settings);
     persist();
     showHome();
+  }
+
+  // ---------- planning a stay ----------
+
+  // On Now, while he's away.
+  function renderStay() {
+    const now = Date.now();
+    const stay = stayAt(stays(), now);
+    if (!stay) return mount($('stay'));
+    const theirs = visibleEvents().filter((e) => timeOf(e) >= stay.start);
+    mount($('stay'), h('div', { class: 'nudge stay' },
+      h('strong', null, `🧳 ${CONFIG.pupName} is with ${stay.name} until ${dayAndClock(stay.end)}`),
+      h('p', null, theirs.length
+        ? `${count(theirs.length, 'entry', 'entries')} so far, the last one ${ago(now - timeOf(theirs[0]))}`
+        : 'Nothing logged there yet. Warnings are off.'),
+      h('div', { class: 'nudge-actions' },
+        h('button', { type: 'button', class: 'primary', onclick: endStay }, "He's back"),
+        h('button', { type: 'button', class: 'secondary', onclick: openStay }, 'Change'))));
+  }
+
+  function endStay() {
+    const now = Date.now();
+    const stay = stayAt(stays(), now);
+    if (!stay) return render();
+    // Rounded down, so the stay is over right now rather than in a few seconds.
+    saveEvents([{ ...stay.event, duration_min: Math.floor((now - stay.start) / MIN_MS) }]);
+    toast('Welcome home, Goose!', 'Undo', () => saveEvents([stay.event]));
+  }
+
+  // On the Settings screen.
+  function renderStaySettings() {
+    $('stay-settings').hidden = !settings;
+    if (!settings) return;
+    const stay = nextStay(Date.now());
+    const hasLink = !isLocal() && guest?.key;
+    mount($('stay-panel'),
+      stay
+        ? [h('p', { class: 'trend-lead' }, `With ${stay.name}`),
+          h('p', { class: 'trend-sub' }, capitalize(`${dayAndClock(stay.start)} to ${dayAndClock(stay.end)}`))]
+        : h('p', { class: 'trend-sub' }, 'Turns warnings off and keeps those days out of your averages. You can give his sitter a link to log from.'),
+      h('button', { type: 'button', class: stay ? 'secondary' : 'primary', onclick: openStay }, stay ? 'Change the stay or care notes' : 'Plan a stay'),
+      hasLink && h('button', { type: 'button', class: 'primary', onclick: shareGuestLink }, 'Send them the link'),
+      hasLink && h('p', { class: 'trend-sub' }, 'The link works until you turn it off, so it can be used again next time.'),
+      hasLink && h('button', { type: 'button', class: 'link-btn', onclick: turnOffLink }, 'Turn off link'));
+  }
+
+  // The other phone may have made or turned off the link since.
+  async function loadGuest() {
+    if (isLocal()) return;
+    const conn = settings;
+    try {
+      const result = await api('guest', {}, conn);
+      if (conn !== settings) return;
+      guest = result.guest;
+      persist();
+      renderStaySettings();
+    } catch {
+      // Offline, or the Sheet has the older script: keep what this phone knew.
+    }
+  }
+
+  function openStay() {
+    const now = Date.now();
+    const stay = nextStay(now);
+    // Until 6 PM three days later is only a starting point.
+    const until = new Date(addDays(startOfDay(now), 3));
+    until.setHours(18);
+    $('stay-title').textContent = stay ? 'Change the stay' : 'Plan a stay';
+    $('stay-name').value = stay ? stay.name : guest?.name && guest.name !== 'Guest' ? guest.name : '';
+    $('stay-from').value = inputTime(stay ? stay.start : now);
+    $('stay-until').value = inputTime(stay ? stay.end : until.getTime());
+    // Once there's a link, only "Turn off link" ends it, so the tick box would mislead.
+    const hasLink = Boolean(guest?.key);
+    $('stay-link-row').hidden = isLocal() || hasLink;
+    $('stay-link').checked = !isLocal() && (!stay || hasLink);
+    $('stay-notes-row').hidden = !$('stay-link').checked;
+    $('stay-notes').value = guest?.notes || '';
+    $('stay-error').hidden = true;
+    $('stay-delete').hidden = !stay;
+    $('stay-sheet').showModal();
+    $('stay-sheet').scrollTop = 0;
+  }
+
+  async function submitStay(submitEvent) {
+    submitEvent.preventDefault();
+    const fail = (message) => {
+      $('stay-error').textContent = message;
+      $('stay-error').hidden = false;
+    };
+    $('stay-error').hidden = true;
+
+    const now = Date.now();
+    const name = $('stay-name').value.trim();
+    const start = Date.parse($('stay-from').value);
+    const end = Date.parse($('stay-until').value);
+    if (!name) return fail("Enter who's looking after him.");
+    // Their name marks their entries, so it can't be one of yours.
+    if (CONFIG.people.some((p) => p.toLowerCase() === name.toLowerCase())) return fail('Use a name other than yours.');
+    if (Number.isNaN(start) || Number.isNaN(end)) return fail('Pick when he goes and when he comes back.');
+    if (end <= start) return fail('He has to come back after he leaves.');
+    if (end <= now) return fail('That stay is already over.');
+
+    const wantsLink = !isLocal() && $('stay-link').checked;
+    if (wantsLink) {
+      const button = $('stay-save');
+      button.disabled = true;
+      button.textContent = 'Saving…';
+      try {
+        guest = (await api('guest_save', { name, notes: $('stay-notes').value })).guest;
+      } catch (error) {
+        // The care notes are still in the box, so nothing typed is lost.
+        return fail(error instanceof ApiError && error.message === 'unknown action'
+          ? "The Sheet's script needs its update first: see “Update the script” in SETUP.md. Or untick the link to save the stay without one."
+          : `${describeError(error).text}. Nothing was saved, so try again.`);
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Save';
+      }
+    }
+
+    const existing = nextStay(now)?.event;
+    $('stay-sheet').close();
+    saveEvents([{
+      id: existing?.id || newId(),
+      created_at: existing?.created_at || localIso(now),
+      timestamp_iso: localIso(start),
+      type: 'away',
+      detail: name,
+      duration_min: Math.round((end - start) / MIN_MS),
+      weight_lb: '',
+      who: settings.person,
+      notes: '',
+      deleted: false,
+    }]);
+    renderStaySettings();
+    if (wantsLink) toast('Stay saved', 'Send them the link', shareGuestLink, 20000);
+    else toast('Stay saved');
+  }
+
+  function cancelStay() {
+    const stay = nextStay(Date.now());
+    $('stay-sheet').close();
+    if (!stay) return;
+    saveEvents([{ ...stay.event, deleted: true }]);
+    renderStaySettings();
+    toast('Stay cancelled', 'Undo', () => {
+      saveEvents([stay.event]);
+      renderStaySettings();
+    });
+  }
+
+  async function shareGuestLink() {
+    const url = guestLink(settings.url, guest.key);
+    const text = `Here's ${CONFIG.pupName}'s page. Tap to see how he's doing, and to log pees, poops, meals and naps:`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ text, url });
+      } else {
+        await navigator.clipboard.writeText(`${text} ${url}`);
+        toast('Link copied');
+      }
+    } catch (error) {
+      if (error.name !== 'AbortError') toast("Couldn't share the link");
+    }
+  }
+
+  async function turnOffLink() {
+    if (!window.confirm('Turn off the link? It stops working for good, and next time you would send a new one.')) return;
+    try {
+      guest = (await api('guest_off', {})).guest;
+      persist();
+      renderStaySettings();
+      toast('Link turned off');
+    } catch (error) {
+      toast(`${describeError(error).text}. The link is still on.`);
+    }
+  }
+
+  // ---------- the sitter's page ----------
+
+  let guestOffset = 0; // minutes ago, for the next thing logged
+  let guestWhen = null;
+  let guestTapped = { kind: '', at: 0 };
+
+  const guestButton = (kind, emoji, label, extra, onclick = () => guestLog(kind)) => h('button', {
+    type: 'button', class: extra, 'data-kind': kind, onclick,
+  }, h('span', { class: 'emoji', 'aria-hidden': 'true' }, emoji), h('span', null, label));
+
+  function startGuest() {
+    // The app's manifest would make "Add to Home Screen" open the app's setup screen, not this link.
+    document.querySelector('link[rel="manifest"]').remove();
+    // What's stored may be from an earlier link. Entries still waiting to send are kept.
+    if (store.get('linkKey', null) !== settings.key) {
+      cache = [];
+      guest = null;
+      lastSync = 0;
+      store.set('linkKey', settings.key);
+      persist();
+    }
+    if (guest) settings.person = guest.name;
+    $('guest').hidden = false;
+    guestWhen = choices([[0, 'Now'], [15, '15m ago'], [30, '30m ago'], [60, '1h ago']], 0,
+      (minutes) => { guestOffset = minutes; });
+    $('guest-when').append(guestWhen.el);
+    $('guest-accident-buttons').append(
+      guestButton('accident-pee', '💧', 'Pee', '', () => guestLog('pee', 'inside')),
+      guestButton('accident-poop', '💩', 'Poop', '', () => guestLog('poop', 'inside')));
+    // Coming back later, "1h ago" would be a leftover.
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') resetGuestWhen(); });
+    if (!validEndpoint(settings.url) || !settings.key) {
+      $('guest-lead').textContent = `This link looks incomplete. Ask ${owners} to send it again.`;
+      settings = null; // nothing to sync with
+      return;
+    }
+    render();
+    sync();
+  }
+
+  function resetGuestWhen() {
+    guestOffset = 0;
+    guestWhen.set(0);
+  }
+
+  function guestLog(kind, where = 'outside') {
+    const now = Date.now();
+    // A double tap is one pee, not two.
+    if (guestTapped.kind === kind && now - guestTapped.at < 1500) return;
+    guestTapped = { kind, at: now };
+
+    const list = visibleEvents();
+    const type = kind === 'sleep' ? (isNapping(sleepSessions(list)) ? 'wake' : 'sleep_start') : kind;
+    const event = {
+      id: newId(),
+      created_at: localIso(now),
+      timestamp_iso: localIso(now - guestOffset * MIN_MS),
+      type,
+      detail: POTTY.includes(type) ? where
+        : type === 'meal' ? detailOf(list.find((e) => e.type === 'meal') || {})
+        : '',
+      duration_min: '',
+      weight_lb: '',
+      who: settings.person,
+      notes: '',
+      deleted: false,
+    };
+    if ($('guest-accident').open) $('guest-accident').close();
+    resetGuestWhen();
+    saveEvents([event]);
+    const what = isAccident(event) ? `${typeInfo(type).label.toLowerCase()} inside` : typeInfo(type).label.toLowerCase();
+    toast(`Logged ${what}, ${clock(timeOf(event))}`, 'Undo', () => saveEvents([{ ...event, deleted: true }]), 10000);
+  }
+
+  const guestCard = (label, value, sub, status = '', flag = '') => h('div', { class: `card ${status}` },
+    h('span', { class: 'card-label' }, h('span', null, label), status && h('span', { class: 'card-flag' }, flag)),
+    h('span', { class: 'card-value' }, ...[value].flat()),
+    h('span', { class: 'card-sub' }, sub));
+
+  function renderGuest() {
+    if (!settings) return;
+    renderStatus($('guest-sync'));
+    const now = Date.now();
+    const stay = nextStay(now);
+    const live = Boolean(stay) && stay.start <= now;
+    $('guest-live').hidden = !live;
+    $('guest-lead').textContent = syncError?.kind === 'auth' ? `This link has been turned off. Ask ${owners} for a new one.`
+      : live ? `${CONFIG.pupName} is with you until ${dayAndClock(stay.end)}`
+      : stay ? `${CONFIG.pupName} arrives ${dayAndClock(stay.start)}. You'll be able to log from then.`
+      : lastSync ? `${CONFIG.pupName} is home with ${CONFIG.people.join(' and ')}. If you still have him, ask them to change the dates.`
+      : syncError ? "Can't load the page yet. Check your connection."
+      : 'Loading…';
+
+    mount($('guest-notes'), guest?.notes && [h('h2', null, 'Care notes'), h('div', { class: 'panel care-notes' }, guest.notes)]);
+
+    const list = visibleEvents();
+    const today = list.filter((e) => isSameDay(timeOf(e), now));
+    mount($('guest-today'), live && today.length > 0 && [h('h2', null, 'Today so far'),
+      h('ul', { class: 'feed-list' }, today.map((event) => h('li', null, h('div', { class: 'feed-item' },
+        h('span', { class: 'feed-time' }, clock(timeOf(event))),
+        h('span', { 'aria-hidden': 'true' }, typeInfo(event.type).emoji),
+        h('span', { class: 'feed-main' }, eventSummary(event)),
+        h('span', { class: 'feed-who' }, event.who)))))]);
+    if (!live) return;
+
+    const sessions = sleepSessions(list);
+    const napping = isNapping(sessions);
+    const latest = (type) => list.find((e) => e.type === type);
+    const flags = { amber: 'Soon', red: 'Overdue' };
+
+    const pee = latest('pee');
+    const peeCard = () => {
+      if (!pee) return guestCard('💧 Last pee', '—', 'Nothing logged yet');
+      const next = timeOf(pee) + limitFor('pee').amber * MIN_MS;
+      // Let a sleeping puppy sleep.
+      const status = napping ? '' : levelFor(limitFor('pee'), now - timeOf(pee));
+      return guestCard('💧 Last pee', bigAgo(now - timeOf(pee)),
+        napping ? 'Take him out when he wakes' : next > now ? `Next trip by ~${clock(next)}` : 'Time for a trip out',
+        status, status === 'amber' ? 'Due' : flags[status]);
+    };
+    const poopCard = () => {
+      const poop = latest('poop');
+      if (!poop) return guestCard('💩 Last poop', '—', 'Nothing logged yet');
+      const status = napping ? '' : levelFor(limitFor('poop'), now - timeOf(poop));
+      return guestCard('💩 Last poop', bigAgo(now - timeOf(poop)), clockOrDate(timeOf(poop)), status, flags[status]);
+    };
+    const mealCard = () => {
+      const meal = latest('meal');
+      const { mealsPerDay } = guide();
+      const had = today.filter((e) => e.type === 'meal').length;
+      const sub = `${had} of ${mealsPerDay} today`;
+      if (!meal) return guestCard('🍖 Last meal', '—', sub);
+      const status = napping || had >= mealsPerDay ? '' : levelFor(limitFor('meal'), now - timeOf(meal));
+      return guestCard('🍖 Last meal', bigAgo(now - timeOf(meal)), sub, status, flags[status]);
+    };
+    const sleepCard = () => {
+      const last = sessions[sessions.length - 1];
+      if (!last || wakeUnknown(last)) return guestCard('☀️ Sleep', 'Awake', 'Tap below when he falls asleep');
+      const since = now - (napping ? last.start : last.end);
+      const status = napping ? '' : levelFor(guide().awake, since);
+      return guestCard(napping ? '😴 Asleep' : '☀️ Awake', duration(since),
+        `since ${clockOrDate(napping ? last.start : last.end)}`, status, status === 'red' ? 'Overtired' : 'Nap soon');
+    };
+    mount($('guest-cards'), peeCard(), poopCard(), mealCard(), sleepCard());
+
+    mount($('guest-buttons'),
+      guestButton('pee', '💧', 'Pee', ''),
+      guestButton('poop', '💩', 'Poop', ''),
+      guestButton('meal', '🍖', 'Ate', ''),
+      guestButton('accident', '⚠️', 'Accident', 'alert', () => $('guest-accident').showModal()),
+      napping
+        ? guestButton('sleep', '☀️', 'Woke up', 'wide')
+        : guestButton('sleep', '😴', 'Fell asleep', 'wide'));
   }
 
   // ---------- start ----------
@@ -2210,6 +2665,13 @@
   }
 
   $('title').textContent = CONFIG.pupName;
+  $('guest-title').textContent = CONFIG.pupName;
+  $('guest-sync').addEventListener('click', () => sync());
+  $('guest-accident-close').addEventListener('click', () => $('guest-accident').close());
+  $('stay-form').addEventListener('submit', submitStay);
+  $('stay-close').addEventListener('click', () => $('stay-sheet').close());
+  $('stay-delete').addEventListener('click', cancelStay);
+  $('stay-link').addEventListener('change', () => { $('stay-notes-row').hidden = !$('stay-link').checked; });
   $('open-settings').addEventListener('click', showSetup);
   $('sync-status').addEventListener('click', () => {
     if (isLocal() || syncError?.kind === 'auth') showSetup();
@@ -2241,7 +2703,16 @@
   setInterval(() => { if (document.visibilityState === 'visible') sync(); }, POLL_MS);
   setInterval(render, TICK_MS);
 
-  if (settings) {
+  // Following a link inside an open tab changes only the part after #, which doesn't
+  // reload the page by itself.
+  window.addEventListener('hashchange', () => {
+    const next = new URLSearchParams(location.hash.slice(1));
+    if (next.get('g') !== link.get('g') || next.get('s') !== link.get('s')) location.reload();
+  });
+
+  if (isGuest) {
+    startGuest();
+  } else if (settings) {
     showHome();
     sync();
   } else {

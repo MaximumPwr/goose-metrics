@@ -40,6 +40,32 @@ The app is at **https://maximumpwr.github.io/goose-metrics/**, served by GitHub 
 
 Check: log a pee on one phone, then open the app on the other. It should appear within a few seconds (or tap the "Updated…" line under the name).
 
+## When Goose stays with someone
+
+### Update the script (once)
+
+If your Sheet was set up before stays were added, its script needs the new version. Neither phone needs setting up again.
+
+1. Open the Goose Metrics spreadsheet, then **Extensions → Apps Script**.
+2. Delete what's in `Code.gs`, paste in all of [`apps-script/Code.gs`](apps-script/Code.gs), and click the save icon.
+3. **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**. Don't use "New deployment": that makes a new URL.
+4. Open the app twice on both phones, so each has the new version before you plan a stay.
+
+### Plan a stay
+
+1. In the app, go to **Settings → Goose is staying with someone → Plan a stay**.
+2. Fill in who has him, the dates and your care notes, then tap **Save**.
+3. Tap **Send them the link** and text it. Try it yourself first: log something, then tap **Undo**.
+
+They tap the link and log with big buttons. There's nothing to install, and several people can use the same link. To get back to the page, they tap the link in the text again.
+
+- **What the link can do:** see the last two days and your care notes, add entries under their name, and undo their own entries. It can't change yours, see older entries or export.
+- **It works until you turn it off** (Settings → **Turn off link**). Anyone it's forwarded to can use it, so leave door and alarm codes out of the care notes.
+- **While he's away,** warnings and tips are off on your phones. Tap **He's back** on Now when he's home, or **Change** if the dates move. The stay ends by itself at the time you set, and their buttons go away with it.
+- **Trends** leaves days he was away out of the averages. Accidents still count, under the sitter's name. After a longer stay, some sections wait for 3 full days at home out of the last 7.
+- **Just want a pause?** Untick the link when you plan the stay.
+- The care notes are in the **Guest** tab of the Sheet, and you can edit them there too.
+
 ## Everyday notes
 
 - **No signal:** keep logging. The line under the name says how many entries are waiting; they send when the app is open and back online.
@@ -63,6 +89,8 @@ Check: log a pee on one phone, then open the app on the other. It should appear 
 | "Wrong key" | The key typed in the app doesn't match the `KEY` script property. |
 | "Can't reach the Sheet" during setup | No signal, URL typo, or web app access isn't "Anyone". |
 | "Sheet error: the KEY script property is not set" | Step 1.5 was skipped. |
+| "The Sheet's script needs its update first" | Paste the new `Code.gs` and deploy a new version: see "Update the script" above. |
+| The sitter sees "This link has been turned off" | The link was turned off, or part of it was cut off when copied. Send it again from Settings. |
 | Changed `Code.gs`, nothing happens | Deploy a **new version** (see above). |
 
 To change the key, edit the script property, then enter the new key on both phones (the Settings tab in the app).
