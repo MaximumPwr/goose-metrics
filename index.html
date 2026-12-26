@@ -86,6 +86,7 @@
   <main id="setup" class="setup" hidden>
     <h1>Goose Metrics</h1>
     <p class="muted">One-time setup for this phone.</p>
+    <p id="setup-sitter" class="panel" hidden>Looking after him? This isn't your page. Delete this shortcut, open the link you were sent, and save that one instead.</p>
 
     <form id="setup-form" novalidate>
       <fieldset>
@@ -118,24 +119,6 @@
     </section>
   </main>
 
-  <main id="guest" hidden>
-    <header class="topbar">
-      <div>
-        <h1><span id="guest-title">Goose</span></h1>
-        <button type="button" id="guest-sync" class="sync-status"></button>
-      </div>
-    </header>
-    <p id="guest-lead" class="guest-lead"></p>
-    <div id="guest-live" hidden>
-      <section id="guest-cards" class="cards" aria-label="How he's doing"></section>
-      <h2>Tap to log</h2>
-      <div id="guest-when"></div>
-      <section id="guest-buttons" class="guest-buttons" aria-label="Log something"></section>
-    </div>
-    <section id="guest-notes"></section>
-    <section id="guest-today"></section>
-  </main>
-
   <dialog id="sheet" aria-labelledby="sheet-title">
     <form id="sheet-form" method="dialog" novalidate>
       <div class="sheet-head">
@@ -155,15 +138,6 @@
       <button type="button" id="add-close" class="icon-btn" aria-label="Close">✕</button>
     </div>
     <div id="add-grid" class="quick"></div>
-  </dialog>
-
-  <dialog id="guest-accident" aria-labelledby="guest-accident-title">
-    <div class="sheet-head">
-      <h2 id="guest-accident-title">Accident inside</h2>
-      <button type="button" id="guest-accident-close" class="icon-btn" aria-label="Close">✕</button>
-    </div>
-    <p class="muted">It happens! Which was it?</p>
-    <div id="guest-accident-buttons" class="guest-buttons"></div>
   </dialog>
 
   <dialog id="stay-sheet" aria-labelledby="stay-title">

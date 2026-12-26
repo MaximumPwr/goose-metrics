@@ -57,7 +57,7 @@ If your Sheet was set up before stays were added, its script needs the new versi
 2. Fill in who has him, the dates and your care notes, then tap **Save**.
 3. Tap **Send them the link** and text it. Try it yourself first: log something, then tap **Undo**.
 
-They tap the link and log with big buttons. There's nothing to install, and several people can use the same link. To get back to the page, they tap the link in the text again.
+They tap the link and log with big buttons. There's nothing to install, and several people can use the same link. To get back to the page, they tap the link in the text again, or save the page to their home screen (Share → Add to Home Screen). If a shortcut ever asks for the link, they paste it in once.
 
 - **What the link can do:** see the last two days and your care notes, add entries under their name, and undo their own entries. It can't change yours, see older entries or export.
 - **It works until you turn it off** (Settings → **Turn off link**). Anyone it's forwarded to can use it, so leave door and alarm codes out of the care notes.

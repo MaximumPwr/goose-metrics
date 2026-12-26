@@ -1,12 +1,14 @@
 // Caches the app's own files so it opens instantly, even with no signal.
 // Data requests (POSTs to Apps Script) are never touched.
-const CACHE = 'goose-shell-v9';
+const CACHE = 'goose-shell-v10';
 const SHELL = [
   './',
   'index.html',
+  'sitter.html',
   'styles.css',
   'config.js',
   'app.js',
+  'sitter-check.js',
   'manifest.webmanifest',
   'icons/apple-touch-icon.png',
   'icons/icon-192.png',
