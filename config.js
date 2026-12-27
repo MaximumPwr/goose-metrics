@@ -87,8 +87,10 @@ window.GOOSE_CONFIG = {
   holdMaxHours: 8,
 
   // Sleep that starts between these hours (24h clock) is overnight sleep: a pee
-  // or poop before night.end is a quick break, not the end of it.
-  night: { start: 22, end: 6 },
+  // or poop before night.end is a quick break, not the end of it. If a stay away
+  // starts or ends overnight, wakeBy is how late his wake-up can still be logged
+  // before the app gives up on it.
+  night: { start: 22, end: 6, wakeBy: 12 },
   nightBreakMin: 10, // awake time counted for each of those breaks
 
   // Accident-free days that count as house-trained. A whole number of weeks.
