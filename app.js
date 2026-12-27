@@ -326,40 +326,46 @@
 
   // Worked out from the log every time and never saved, so editing or undoing an
   // entry moves the wake-up with it. Oldest first; end is null while he's asleep.
-  // A stay starting or ending closes an open sleep, or a forgotten "woke up" would run
-  // for days. Those have an end but no endEvent: nobody knows when he really woke.
+  // A stay starting or ending closes an open nap, or a forgotten "woke up" would run
+  // for days. Overnight it's only a time on the calendar (often midnight), so he sleeps
+  // on until the next entry, or until night.wakeBy if there isn't one. Sleeps closed
+  // this way have an end but no endEvent: nobody knows when he really woke.
   function sleepSessions(list, away = stays()) {
     // At the same minute, "asleep" goes last: "pee, then crate" isn't a wake-up.
     const ordered = list.slice().sort((a, b) =>
       timeOf(a) - timeOf(b) || (a.type === 'sleep_start') - (b.type === 'sleep_start'));
     const sessions = [];
     let open = null;
-    const handovers = away.flatMap((s) => [s.start, s.end])
-      .filter((at) => at <= Date.now()).sort((a, b) => a - b);
-    const closeAtHandover = (until) => {
-      while (handovers.length && handovers[0] <= until) {
-        const at = handovers.shift();
-        if (open && open.start < at) {
-          open.end = at;
-          open = null;
-        }
-      }
+    const handovers = away.flatMap((s) => [s.start, s.end]);
+    // When to stop waiting for a wake-up, and the end to assume then.
+    const limitOf = (start, nightEnd) => {
+      const handover = Math.min(...handovers.filter((at) => at > start)); // Infinity if there's none
+      if (nightEnd === null) return { giveUpAt: handover, assumedEnd: handover };
+      const wakeBy = new Date(nightEnd).setHours(CONFIG.night.wakeBy);
+      return { giveUpAt: handover < wakeBy ? wakeBy : handover, assumedEnd: Math.max(handover, nightEnd) };
+    };
+    const giveUpIfPast = (at) => {
+      if (!open || at < open.giveUpAt) return;
+      open.end = open.assumedEnd;
+      open = null;
     };
 
     for (const event of ordered) {
       const at = timeOf(event);
-      closeAtHandover(at);
+      giveUpIfPast(at);
       if (event.type === 'sleep_start') {
         if (open) continue;
         const overnight = isNightHour(at);
+        const nightEnd = overnight ? nightEndAfter(at) : null;
         open = {
           start: at,
           end: null,
           startEvent: event,
           endEvent: null,
           overnight,
-          nightEnd: overnight ? nightEndAfter(at) : null,
+          nightEnd,
           nightBreaks: [], // times he went out and came back to bed
+          ...limitOf(at, nightEnd),
         };
         sessions.push(open);
       } else if (open) {
@@ -376,7 +382,7 @@
         }
       }
     }
-    closeAtHandover(Infinity);
+    giveUpIfPast(Date.now());
     return sessions;
   }
 
